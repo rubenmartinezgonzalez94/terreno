@@ -223,21 +223,31 @@ const cx = (px0 + px1) / 2, cz = (pz0 + pz1) / 2;
 })();
 
 // ───────── cielo, luz y sol
+// cielo sin shaders propios (más compatible): esfera con colores por vértice
 const skyUni = {top: {value: new THREE.Color()}, hor: {value: new THREE.Color()}, bot: {value: new THREE.Color()}};
-const skyMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUni,
-  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 hor; uniform vec3 bot;\nvoid main(){ float h = vP.y; ' +
-    'vec3 c = h > 0.0 ? mix(hor, top, pow(h, 0.38)) : mix(hor, bot, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0);\n#include <encodings_fragment>\n}',
-});
-const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 24, 16), skyMat);
+const skyGeo = new THREE.SphereGeometry(100, 32, 24);
+skyGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(skyGeo.attributes.position.count * 3), 3));
+function paintSky() {
+  const P = skyGeo.attributes.position, C = skyGeo.attributes.color, c = new THREE.Color();
+  for (let i = 0; i < P.count; i++) {
+    const h = P.getY(i) / 100;
+    if (h > 0) c.copy(skyUni.hor.value).lerp(skyUni.top.value, Math.pow(h, 0.38)); else c.copy(skyUni.hor.value).lerp(skyUni.bot.value, Math.pow(-h, 0.4));
+    C.setXYZ(i, c.r, c.g, c.b);
+  }
+  C.needsUpdate = true;
+}
+const skyMat = new THREE.MeshBasicMaterial({side: THREE.BackSide, vertexColors: true, depthWrite: false, fog: false, toneMapped: false});
+const sky = new THREE.Mesh(skyGeo, skyMat); sky.scale.setScalar(4.5);
 sky.renderOrder = -1000; sky.frustumCulled = false; scene.add(sky);
-const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 24, 16), skyMat));
+const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(skyGeo, skyMat));
 const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
-function updateEnv() { try { if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, 0.03); scene.environment = envRT.texture; } catch (e) { console.warn('PMREM', e); scene.environment = null; } }
+const ex = renderer.extensions, envOK = !location.hash.includes('simple') && (renderer.capabilities.isWebGL2 ?
+  (ex.has('EXT_color_buffer_float') || ex.has('EXT_color_buffer_half_float')) : ex.has('EXT_color_buffer_half_float'));
+function updateEnv() { if (!envOK) return; try { if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, 0.03); scene.environment = envRT.texture; } catch (e) { console.warn('PMREM', e); scene.environment = null; } }
 
 const hemi = new THREE.HemisphereLight(0xfff6ea, 0x8a8a70, .15); scene.add(hemi);
-const amb = new THREE.AmbientLight(0xffffff, .22); scene.add(amb);   // piso de luz: nunca queda negro aunque falle el entorno o la sombra
+const amb = new THREE.AmbientLight(0xffffff, .22); scene.add(amb);
+if (!envOK) { hemi.intensity = .75; amb.intensity = .3; console.warn('Sin soporte de entorno PMREM: luz simple'); }   // piso de luz: nunca queda negro aunque falle el entorno o la sombra
 const sun = new THREE.DirectionalLight(0xfff1d6, 1.0);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 const rad = Math.hypot(px1 - px0, pz1 - pz0) / 2 + 6, sc = sun.shadow.camera;
@@ -257,7 +267,7 @@ function setSun(h, now) {
   skyUni.top.value.copy(lerpC(0x34496f, 0x3f86d6, k));
   skyUni.hor.value.copy(lerpC(0xf2a874, 0xbcd9f0, k));
   skyUni.bot.value.copy(lerpC(0x5a5a55, 0x9a9a8c, k));
-  scene.fog.color.copy(skyUni.hor.value);
+  scene.fog.color.copy(skyUni.hor.value); paintSky();
   renderer.toneMappingExposure = .9 + .15 * k;
   if (now) updateEnv(); else if (!envPending) { envPending = true; requestAnimationFrame(() => { envPending = false; updateEnv(); }); }
 }

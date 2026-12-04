@@ -44,14 +44,14 @@ CFG = dict(
     ROAD_WIDTH=7.0,       # calle dibujada al lado del muro de calle (0 = sin calle)
     CHAIR_H=0.45, TABLE_H=0.75, FURN_H=0.5, SANIT_H=0.45,
     FLOOR_FINISH=0.035,   # espesor visual del piso terminado
-    MIX_FLOORS=False, ROOM_MIN_M2=0.4, ROOM_MAX_M2=250.0,
+    MIX_FLOORS=False, PLAZA_H=0.45, ROOM_MIN_M2=0.4, ROOM_MAX_M2=250.0,
 )
 
 # nombre: (color, opacidad, textura, tamaño de textura en m)
 MATS = {
     'muro': (0xf2f2f2, 1, 'plaster', 2), 'cerco': (0xe8e8e4, 1, 'plaster', 2), 'tabique': (0xf2f2f2, 1, 'plaster', 2),
     'baranda': (0x2e3338, 1, None, 1), 'vidrio': (0x8fc4e8, 0.35, None, 1), 'suelo': (0xcfcdc6, 1, 'slab', 1.5), 'terreno': (0x7a9a62, 1, 'grass', 6),
-    'calle': (0x3d3f42, 1, 'asphalt', 2), 'acera': (0xb8b6b0, 1, 'slab', 1), 'agua': (0x2fa4d8, 0.62, 'water', 3),
+    'calle': (0x3d3f42, 1, 'asphalt', 2), 'acera': (0xb8b6b0, 1, 'slab', 1), 'agua': (0x2fa4d8, 0.42, 'water', 3),
     'borde': (0xf4f1ea, 1, 'slab', 1), 'losa': (0xe6e4de, 1, 'concrete', 3), 'techo': (0xfafafa, 1, 'plaster', 2),
     'madera': (0x9a6b43, 1, 'wood', 1.2), 'porton': (0x2e3236, 1, None, 1), 'silla': (0x8a6a4a, 1, 'wood', 1.2),
     'mesa': (0xdad4c8, 1, None, 1), 'mueble': (0xb9a58a, 1, 'wood', 1.2), 'sanitario': (0xffffff, 1, None, 1),
@@ -65,6 +65,8 @@ MATS = {
     'gabinete': (0xe9e5dc, 1, None, 1), 'colchon': (0xf2f0ea, 1, None, 1), 'cobija': (0x7d9bb2, 1, None, 1),
     'almohada': (0xffffff, 1, None, 1), 'cabecera': (0x5e432c, 1, 'wood', 1.2), 'sofa': (0x6c7a86, 1, None, 1),
     'metal': (0xb4babf, 1, None, 1), 'interior': (0x9fb3b8, 1, None, 1),
+    'tarima': (0x9b744c, 1, 'wood', 1.2), 'tobogan': (0x2b8de0, 1, None, 1), 'tobogan_b': (0xf2c230, 1, None, 1),
+    'pantalla': (0xf8f8f4, 1, None, 1), 'tv': (0x15171a, 1, None, 1), 'cojin': (0xd9d2c4, 1, None, 1),
 }
 MATS_FLOOR = ('ceramica_bano', 'ceramica_cocina', 'piso_madera', 'porcelanato')
 AO_MATS = {'suelo', 'piso_madera', 'porcelanato', 'ceramica_bano', 'ceramica_cocina'}
@@ -344,8 +346,15 @@ def build(ents, cfg):
             for b, d, _ in zones:
                 if b[0] - 1e-6 <= x <= b[2] + 1e-6 and b[1] - 1e-6 <= y <= b[3] + 1e-6: return d
             return None
-        kf = ('base', 'arch', 'azulejo')
+        def depth_mat(d):
+            stops = [(0.4, (0xa6, 0xe3, 0xef)), (1.0, (0x6d, 0xc2, 0xe0)), (1.5, (0x45, 0xa3, 0xd2)), (2.0, (0x2b, 0x84, 0xbb))]
+            d = min(max(d, 0.4), 2.0)
+            for (d0, c0), (d1, c1) in zip(stops, stops[1:]):
+                if d <= d1:
+                    t = (d - d0) / (d1 - d0); c = [round(a + (b - a) * t) for a, b in zip(c0, c1)]; break
+            return S.mat(c[0] << 16 | c[1] << 8 | c[2], 'tile4', 1.2)
         for (x0, y0, x1, y1), d, col in zones:
+            kf = ('base', 'arch', depth_mat(d))
             S.box(kf, x0, y0, x1, y1, -d - 0.05, -d)
             eps = 0.02
             for (ax, ay, bx, by, nx, ny) in ((x0, y0, x1, y0, 0, -1), (x1, y0, x1, y1, 1, 0),
@@ -614,6 +623,18 @@ def build(ents, cfg):
         D = zone_at((R[0] + R[2]) / 2, (R[1] + R[3]) / 2) or 1.0
         flight_boxes(f, s, d, lambda k, D=D, n=f['n']: -(k + 1) * D / (n + 1), lambda k, D=D: -D)
     # escalera de la casa: tramo con flecha -> descanso -> tramo de vuelta
+    mrects = [bbox(e['p']) for e in L(0, 'MOBILIARIO') if e['t'] == 'LWPOLYLINE' and len(e['p']) >= 3]
+    plaza_r = max((r for r in mrects if rarea(r) > 15), key=rarea, default=None)
+    def in_plaza(R):
+        if not plaza_r: return False
+        cx, cy = (R[0] + R[2]) / 2, (R[1] + R[3]) / 2
+        return plaza_r[0] <= cx <= plaza_r[2] and plaza_r[1] <= cy <= plaza_r[3]
+    plaza_stairs = [f['r'] for f in flights if in_plaza(f['r'])]
+    for f in [f for f in flights if in_plaza(f['r'])]:       # escalones de la tarima
+        R = f['r']; d = dir_sign(f) or 1
+        s = (R[0] if d > 0 else R[2]) if f['axis'] == 'x' else (R[1] if d > 0 else R[3])
+        flight_boxes(f, s, d, lambda k, n=f['n']: (k + 1) * cfg['PLAZA_H'] / (n + 1), lambda k: 0)
+    flights = [f for f in flights if not in_plaza(f['r'])]
     hf = [f for f in flights if not in_pool(f['r'])]
     hl = [r for r in landings if not in_pool(r)]
     if hf:
@@ -856,13 +877,31 @@ def build(ents, cfg):
             elif side == 'S': bx = (x0 + v0, y0 + u0, x0 + v1, y0 + u1)
             else: bx = (x0 + v0, y1 - u1, x0 + v1, y1 - u0)
             S.box((sec[cur_fl[0]], 'mob', mat), bx[0], bx[1], bx[2], bx[3], z + za, z + zb)
-        return D, Ln, bl
+        def pt(u, v, zz):
+            if side == 'W': return (x0 + u, y0 + v, zz)
+            if side == 'E': return (x1 - u, y0 + v, zz)
+            if side == 'S': return (x0 + v, y0 + u, zz)
+            return (x0 + v, y1 - u, zz)
+        return D, Ln, bl, pt
+    def seg_hits_rect(ax, ay, bx, by, r):
+        t0, t1 = 0.0, 1.0; dx, dy = bx - ax, by - ay
+        for p_, q_ in ((-dx, ax - r[0]), (dx, r[2] - ax), (-dy, ay - r[1]), (dy, r[3] - ay)):
+            if abs(p_) < 1e-12:
+                if q_ < 0: return False
+            else:
+                t = q_ / p_
+                if p_ < 0: t0 = max(t0, t)
+                else: t1 = min(t1, t)
+                if t0 > t1: return False
+        return True
     def label_near(fl, x, y, maxd=5.0):
         best = None
         for t, lx, ly in labels[fl]:
             d = math.hypot(lx - x, ly - y)
-            if d < maxd and (best is None or d < best[0]): best = (d, t)
+            if d < maxd and (best is None or d < best[0]) and not any(
+                    H >= 1.8 and seg_hits_rect(x, y, lx, ly, r) for r, m, H in wall_rects[fl]): best = (d, t)
         return best[1] if best else ''
+    import re as _re
     def rect_poly_rot(cx, cy, ux, uy, hl, ht):
         vx, vy = -uy, ux
         return [(cx + ux * ht + vx * hl, cy + uy * ht + vy * hl), (cx + ux * ht - vx * hl, cy + uy * ht - vy * hl),
@@ -892,6 +931,47 @@ def build(ents, cfg):
             for i in range(m):
                 bl(0.34, 0.355, i * w2 + 0.01, (i + 1) * w2 - 0.01, 1.46, 2.14, 'puerta', z)
                 bl(0.355, 0.37, (i + 1) * w2 - 0.08, (i + 1) * w2 - 0.065, 1.45, 1.65, 'metal', z)
+    def build_armchair(bl, D, Ln, z):
+        bl(0, 0.18, 0, Ln, 0.08, 0.80, 'sofa', z); bl(0.18, D, 0.12, Ln - 0.12, 0.08, 0.40, 'sofa', z)
+        bl(0.18, D - 0.04, 0.14, Ln - 0.14, 0.40, 0.50, 'cojin', z)
+        for v in (0, Ln - 0.12): bl(0.18, D, v, v + 0.12, 0.08, 0.60, 'sofa', z)
+        for u, v in ((0.05, 0.05), (D - 0.1, 0.05), (0.05, Ln - 0.1), (D - 0.1, Ln - 0.1)): bl(u, u + 0.05, v, v + 0.05, 0, 0.08, 'baranda', z)
+    def build_tvunit(bl, D, Ln, z):
+        bl(0.0, D, 0.0, Ln, 0.18, 0.52, 'puerta', z); bl(0.02, D - 0.03, 0.03, Ln - 0.03, 0.0, 0.18, 'baranda', z)
+        n = max(2, round(Ln / 0.7)); w = Ln / n
+        for i in range(1, n): bl(D, D + 0.005, i * w - 0.005, i * w + 0.005, 0.2, 0.5, 'baranda', z)
+        bl(0.05, 0.11, Ln / 2 - 0.6, Ln / 2 + 0.6, 0.62, 1.30, 'tv', z); bl(0.04, 0.2, Ln / 2 - 0.25, Ln / 2 + 0.25, 0.52, 0.62, 'baranda', z)
+    def build_table_low(bl, D, Ln, z, h, top='madera'):
+        bl(0, D, 0, Ln, h - 0.04, h, top, z)
+        for u, v in ((0.04, 0.04), (D - 0.08, 0.04), (0.04, Ln - 0.08), (D - 0.08, Ln - 0.08)): bl(u, u + 0.04, v, v + 0.04, 0, h - 0.04, 'baranda', z)
+        if h < 0.45: bl(0.06, D - 0.06, 0.06, Ln - 0.06, 0.12, 0.14, 'baranda', z)
+    def build_bench(bl, D, Ln, z):
+        bl(0, D, 0, Ln, 0.18, 0.42, 'sofa', z); bl(0.04, D - 0.04, 0.04, Ln - 0.04, 0.42, 0.48, 'cojin', z)
+        for u, v in ((0.05, 0.05), (D - 0.1, 0.05), (0.05, Ln - 0.1), (D - 0.1, Ln - 0.1)): bl(u, u + 0.05, v, v + 0.05, 0, 0.18, 'baranda', z)
+    def build_dj(bl, D, Ln, z):
+        bl(0, D, 0, Ln, 0, 0.95, 'gabinete', z); bl(-0.02, D + 0.02, -0.02, Ln + 0.02, 0.95, 0.99, 'encimera', z)
+        bl(D * .2, D * .8, Ln * .1, Ln * .45, 0.99, 1.03, 'baranda', z); bl(D * .2, D * .8, Ln * .55, Ln * .9, 0.99, 1.03, 'baranda', z)
+        for v0 in (-0.5, Ln + 0.12):
+            bl(0.05, 0.40, v0, v0 + 0.38, 0, 1.25, 'baranda', z); bl(0.40, 0.42, v0 + 0.04, v0 + 0.34, 0.1, 1.15, 'metal', z)
+    def build_toilet(bl, pt, D, Ln, z):
+        bl(0.02, 0.2, 0.04, Ln - 0.04, 0.0, 0.3, 'sanitario', z); bl(0.0, 0.2, 0.0, Ln, 0.3, 0.8, 'sanitario', z)
+        bl(0.06, 0.14, Ln / 2 - 0.03, Ln / 2 + 0.03, 0.8, 0.83, 'metal', z)
+        cu, cv, ru, rv = 0.2 + (D - 0.2) * 0.5, Ln / 2, (D - 0.2) * 0.5, Ln / 2 - 0.01
+        ell = lambda k: [pt(cu + ru * k * math.cos(2 * math.pi * i / 14), cv + rv * k * math.sin(2 * math.pi * i / 14), 0)[:2] for i in range(14)]
+        S.prism((sec[cur_fl[0]], 'mob', 'sanitario'), ell(0.75), z, z + 0.36)
+        S.prism((sec[cur_fl[0]], 'mob', 'sanitario'), ell(1.0), z + 0.36, z + 0.41)
+        S.prism((sec[cur_fl[0]], 'mob', 'interior'), ell(0.7), z + 0.41, z + 0.415)
+    def build_lounger(bl, pt, D, Ln, z, legs):
+        key = lambda m: (sec[cur_fl[0]], 'mob', m)
+        for u, v in ((0.05, 0.05), (D - 0.1, 0.05), (0.05, Ln - 0.1), (D - 0.1, Ln - 0.1)): bl(u, u + 0.05, v, v + 0.05, 0, legs, 'metal', z)
+        bl(0.02, D - 0.02, 0.02, Ln - 0.02, legs, legs + 0.05, 'metal', z); bl(0.55, D - 0.01, 0.0, Ln, legs + 0.05, legs + 0.15, 'colchon', z)
+        zt = z + legs + 0.15; ub, uf = 0.03, 0.55; rise = 0.40; th = 0.09
+        A = lambda u, v, dz: pt(u, v, zt + dz)
+        top = [A(uf, 0, 0), A(uf, Ln, 0), A(ub, Ln, rise), A(ub, 0, rise)]
+        bot = [A(uf, 0, -th), A(uf, Ln, -th), A(ub, Ln, rise - th), A(ub, 0, rise - th)]
+        S.quad(key('colchon'), *top); S.quad(key('colchon'), *bot)
+        S.quad(key('colchon'), top[3], top[2], bot[2], bot[3]); S.quad(key('colchon'), top[0], top[1], bot[1], bot[0])
+        S.quad(key('colchon'), top[0], top[3], bot[3], bot[0]); S.quad(key('colchon'), top[1], top[2], bot[2], bot[1])
     def build_sofa(bl, D, Ln, z):
         bl(0, 0.22, 0, Ln, 0.0, 0.85, 'sofa', z); bl(0.22, D, 0, Ln, 0.08, 0.42, 'sofa', z)
         bl(0.22, D - 0.03, 0.14, Ln - 0.14, 0.42, 0.53, 'sofa', z)
@@ -905,20 +985,35 @@ def build(ents, cfg):
             if e['t'] == 'CIRCLE': circs.append((e['c'], e['r']))
             elif e['t'] == 'LWPOLYLINE' and len(e['p']) >= 3: rects.append(bbox(e['p']))
         tables = [(c, r) for c, r in circs if r >= 0.5]
+        mlines = [bbox(e['p']) for e in L(fl, 'MOBILIARIO') if e['t'] == 'LINE']
         def classify(r):
             w, d = r[2] - r[0], r[3] - r[1]; sm, lg = min(w, d), max(w, d)
             lab = label_near(fl, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
+            bedroom = bool(_re.search(r'\brec\b|estudio|master|dormit', lab)); sala = bool(_re.search(r'\bsala\b|estar', lab))
+            if sm * lg > 15: return 'platform'
             if 1.6 <= sm and lg <= 2.6 and sm * lg >= 3.0: return 'bed'
+            if 0.9 <= sm <= 1.15 and lg >= 3.0: return 'slide'
+            if sm * lg < 2.0 and sum(1 for q in mlines if r[0] - .01 <= q[0] and q[2] <= r[2] + .01 and r[1] - .01 <= q[1] and q[3] <= r[3] + .01) >= 3: return 'ladder'
             if 'cocina' in lab and 'cocineta' not in lab:
                 if sm <= 0.7 and lg >= 0.6: return 'kitchen'
                 if 0.7 < sm <= 1.0 and lg <= 1.0: return 'fridge'
-            if sm <= 0.65 and lg >= 1.2:
-                if any(k in lab for k in ('rec', 'estudio', 'master', 'dormit')): return 'wardrobe'
-                return 'cabinet'
-            if any(k in lab for k in ('sala', 'estar')) and 0.8 <= sm <= 1.1 and lg >= 1.6: return 'sofa'
+            if 'plazoleta' in lab and 0.5 <= sm <= 0.9 and 1.3 <= lg <= 2.2: return 'dj'
+            if not bedroom and 0.55 <= sm <= 0.85 and 1.6 <= lg <= 2.1: return 'lounger'
+            if sala:
+                if sm <= 0.55 and 1.6 <= lg <= 2.6: return 'tv'
+                if 0.8 <= sm <= 1.1 and lg >= 1.6: return 'sofa'
+                if 0.7 <= sm and lg <= 0.95: return 'armchair'
+                if 0.45 <= sm <= 0.75 and 0.9 <= lg <= 1.5: return 'coffee'
+                if 0.3 <= sm and lg <= 0.55: return 'sidetable'
+            if sm <= 0.65 and lg >= 0.9:
+                return 'wardrobe' if bedroom and wall_side(fl, r)[1] < 0.25 and lg >= 1.2 else ('cabinet' if wall_side(fl, r)[1] < 0.25 else 'bench')
             if 0.3 <= sm and lg <= 0.7: return 'nightstand'
             return 'generic'
         kinds = [classify(r) for r in rects]
+        for i, r_ in enumerate(rects):                                     # plataforma de salida del tobogán
+            if kinds[i] == 'slide':
+                for j, q_ in enumerate(rects):
+                    if kinds[j] in ('generic', 'nightstand') and rarea(q_) < 2 and touches(q_, r_, 0.05): kinds[j] = 'slidetop'
         big = [r for r, k in zip(rects, kinds) if k in ('bed', 'sofa')]
         inside = lambda a, b: a[0] >= b[0] - 1e-6 and a[1] >= b[1] - 1e-6 and a[2] <= b[2] + 1e-6 and a[3] <= b[3] + 1e-6 and a != b
         for r, k in zip(rects, kinds):
@@ -930,22 +1025,115 @@ def build(ents, cfg):
                     pcx = sum((q[0] + q[2]) / 2 for q in pill) / len(pill); pcy = sum((q[1] + q[3]) / 2 for q in pill) / len(pill)
                     mx, my = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
                     side = ('E' if pcx > mx else 'W') if abs(pcx - mx) > abs(pcy - my) else ('N' if pcy > my else 'S')
-                D, Ln, bl = place(r, side)
+                D, Ln, bl, pt = place(r, side)
                 if min(r[2] - r[0], r[3] - r[1]) > 1.9 or True: build_bed(bl, D, Ln, z)
             elif k in ('kitchen', 'cabinet', 'wardrobe'):
-                D, Ln, bl = place(r, side)
-                if D > Ln: side = {'W': 'S', 'E': 'S', 'S': 'W', 'N': 'W'}[side]; D, Ln, bl = place(r, side)
+                D, Ln, bl, pt = place(r, side)
+                if D > Ln: side = {'W': 'S', 'E': 'S', 'S': 'W', 'N': 'W'}[side]; D, Ln, bl, pt = place(r, side)
                 build_cabinet(bl, D, Ln, z, upper=(k == 'kitchen' and dist < 0.15 and Ln >= 1.2), tall=(k == 'wardrobe'))
             elif k == 'fridge':
-                D, Ln, bl = place(r, side); bl(0, D, 0, Ln, 0, 1.8, 'metal', z); bl(D, D + 0.005, 0, Ln, 1.05, 1.07, 'baranda', z)
+                D, Ln, bl, pt = place(r, side); bl(0, D, 0, Ln, 0, 1.8, 'metal', z); bl(D, D + 0.005, 0, Ln, 1.05, 1.07, 'baranda', z)
                 bl(D, D + 0.03, 0.06, 0.09, 1.1, 1.5, 'baranda', z); bl(D, D + 0.03, 0.06, 0.09, 0.6, 0.95, 'baranda', z)
-            elif k == 'sofa':
-                D, Ln, bl = place(r, side); build_sofa(bl, D, Ln, z)
+            elif k in ('sofa', 'armchair'):
+                foc = None
+                if k == 'sofa' and 'tv' in kinds:
+                    q = rects[kinds.index('tv')]; foc = ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2)
+                if foc is None and 'coffee' in kinds:
+                    foc = min((((q[0] + q[2]) / 2, (q[1] + q[3]) / 2) for q, kk in zip(rects, kinds) if kk == 'coffee'),
+                              key=lambda c: math.hypot(c[0] - (r[0] + r[2]) / 2, c[1] - (r[1] + r[3]) / 2))
+                if foc:
+                    ddx, ddy = foc[0] - (r[0] + r[2]) / 2, foc[1] - (r[1] + r[3]) / 2
+                    side = ('W' if ddx > 0 else 'E') if abs(ddx) > abs(ddy) else ('S' if ddy > 0 else 'N')
+                D, Ln, bl, pt = place(r, side); (build_sofa if k == 'sofa' else build_armchair)(bl, D, Ln, z)
+            elif k == 'tv':
+                D, Ln, bl, pt = place(r, side)
+                if D > Ln: side = {'W': 'S', 'E': 'S', 'S': 'W', 'N': 'W'}[side]; D, Ln, bl, pt = place(r, side)
+                build_tvunit(bl, D, Ln, z)
+            elif k in ('coffee', 'sidetable'):
+                D, Ln, bl, pt = place(r, side); build_table_low(bl, D, Ln, z, 0.40 if k == 'coffee' else 0.50, 'madera' if k == 'coffee' else 'cojin')
+            elif k == 'bench':
+                D, Ln, bl, pt = place(r, side); build_bench(bl, D, Ln, z)
+            elif k == 'dj':
+                D, Ln, bl, pt = place(r, side)
+                if D > Ln: side = {'W': 'S', 'E': 'S', 'S': 'W', 'N': 'W'}[side]; D, Ln, bl, pt = place(r, side)
+                build_dj(bl, D, Ln, z)
+            elif k == 'lounger':
+                cxl, cyl = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+                dwat = zone_at(cxl, cyl) if fl == 0 else None
+                ln_ = [q for q in mlines if r[0] - .01 <= q[0] and q[2] <= r[2] + .01 and r[1] - .01 <= q[1] and q[3] <= r[3] + .01]
+                horiz = (r[2] - r[0]) >= (r[3] - r[1])
+                if ln_:
+                    q = ln_[0]; qc = ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2)
+                    side = (('W' if qc[0] < cxl else 'E') if horiz else ('S' if qc[1] < cyl else 'N'))
+                else: side = 'W' if horiz else 'S'
+                D, Ln, bl, pt = place(r, side)
+                build_lounger(bl, pt, D, Ln, z - (dwat or 0.0), (dwat - 0.01) if dwat else 0.18)
+            elif k == 'platform':
+                ph = cfg['PLAZA_H']; kp = (sec[fl], 'arch', 'tarima'); X0_, Y0_, X1_, Y1_ = r
+                cuts = [q for q in (plaza_stairs if fl == 0 else []) if X0_ - .01 <= q[0] and q[2] <= X1_ + .01 and Y0_ - .01 <= q[1] and q[3] <= Y1_ + .01]
+                if cuts:
+                    c = cuts[0]
+                    S.box(kp, X0_, Y0_, c[0], Y1_, z, z + ph); S.box(kp, c[2], Y0_, X1_, Y1_, z, z + ph)
+                    S.box(kp, c[0], c[3], c[2], Y1_, z, z + ph)
+                    if c[1] > Y0_ + 1e-6: S.box(kp, c[0], Y0_, c[2], c[1], z, z + ph)
+                else: S.box(kp, *r, z, z + ph)
+                if Y1_ >= py1 - 0.6:
+                    xm = (X0_ + X1_) / 2; ys = py1 - 0.24; ks_ = (sec[fl], 'arch', 'baranda')
+                    S.box(ks_, xm - 1.85, ys, xm + 1.85, ys + 0.04, z + 0.55, z + 2.35)
+                    S.box((sec[fl], 'arch', 'pantalla'), xm - 1.8, ys - 0.02, xm + 1.8, ys + 0.01, z + 0.6, z + 2.3)
+            elif k in ('slide', 'ladder', 'slidetop'):
+                pass
             elif k == 'nightstand':
-                D, Ln, bl = place(r, side); bl(0, D, 0, Ln, 0.05, 0.50, 'mueble', z); bl(-0.01, D + 0.01, -0.01, Ln + 0.01, 0.50, 0.53, 'madera', z)
+                D, Ln, bl, pt = place(r, side); bl(0, D, 0, Ln, 0.05, 0.50, 'mueble', z); bl(-0.01, D + 0.01, -0.01, Ln + 0.01, 0.50, 0.53, 'madera', z)
                 bl(D, D + 0.01, 0.04, Ln - 0.04, 0.30, 0.46, 'madera', z); bl(D, D + 0.01, 0.04, Ln - 0.04, 0.10, 0.27, 'madera', z)
             else:
                 S.box(mk('mueble'), *r_, z, z + cfg['FURN_H'])
+        for r, k in zip(rects, kinds):                                     # tobogán: torre + plataforma + canal sobre la piscina
+            if k != 'slide': continue
+            top = next((q for q, kk in zip(rects, kinds) if kk == 'slidetop'), None); lad = next((q for q, kk in zip(rects, kinds) if kk == 'ladder'), None)
+            kb = ('baja', 'arch', 'metal'); Zp = 2.0
+            horiz = (r[2] - r[0]) >= (r[3] - r[1])
+            if top: hi = ('E' if top[0] >= r[2] - 0.05 else 'W') if horiz else ('N' if top[1] >= r[3] - 0.05 else 'S')
+            else: hi = 'E' if horiz else 'N'
+            D, Ln, bl, pt = place(r, hi)
+            N = 18; ze = 0.30
+            zc = lambda t: ze + (Zp - ze) * (1 - t * t * (3 - 2 * t))
+            def sbox(ua, ub, va, vb, d0, d1, mat):
+                za, zb = zc(ua / D), zc(ub / D); key = ('baja', 'arch', mat)
+                P = lambda u, v, zz: pt(u, v, zz)
+                t00, t10, t11, t01 = P(ua, va, za + d1), P(ub, va, zb + d1), P(ub, vb, zb + d1), P(ua, vb, za + d1)
+                b00, b10, b11, b01 = P(ua, va, za + d0), P(ub, va, zb + d0), P(ub, vb, zb + d0), P(ua, vb, za + d0)
+                S.quad(key, t00, t10, t11, t01); S.quad(key, b00, b01, b11, b10)
+                S.quad(key, t00, b00, b10, t10); S.quad(key, t01, t11, b11, b01)
+                S.quad(key, t00, t01, b01, b00); S.quad(key, t10, b10, b11, t11)
+            for i in range(N):
+                ua, ub = D * i / N, D * (i + 1) / N
+                sbox(ua, ub, 0.0, Ln, -0.06, 0.0, 'tobogan')
+                sbox(ua, ub, 0.0, 0.09, -0.06, 0.26, 'tobogan_b'); sbox(ua, ub, Ln - 0.09, Ln, -0.06, 0.26, 'tobogan_b')
+            for u in [1.0 + 1.3 * j for j in range(4)]:
+                x_, y_, _ = pt(u, Ln / 2, 0)
+                if (not pool_in or not (pool_in[0] <= x_ <= pool_in[2] and pool_in[1] <= y_ <= pool_in[3])) and zc(u / D) > 0.5:
+                    S.cyl(kb, x_, y_, 0.05, 0, zc(u / D) - 0.06, 8)
+            if top:
+                S.box(('baja', 'arch', 'tobogan_b'), *top, Zp - 0.1, Zp)
+                for cxp, cyp in ((top[0] + .05, top[1] + .05), (top[2] - .05, top[1] + .05), (top[0] + .05, top[3] - .05), (top[2] - .05, top[3] - .05)):
+                    S.cyl(kb, cxp, cyp, 0.05, 0, Zp + 1.0, 8)
+                near = lambda a, b, c, d_, q_: q_ is not None and (min(a, c) <= q_[2] + 0.12 and max(a, c) >= q_[0] - 0.12 and min(b, d_) <= q_[3] + 0.12 and max(b, d_) >= q_[1] - 0.12)
+                for (ax, ay, bx, by) in ((top[0], top[1], top[2], top[1]), (top[2], top[1], top[2], top[3]), (top[2], top[3], top[0], top[3]), (top[0], top[3], top[0], top[1])):
+                    mxp, myp = (ax + bx) / 2, (ay + by) / 2
+                    if near(mxp, myp, mxp, myp, r) or near(mxp, myp, mxp, myp, lad): continue
+                    for zr0, zr1 in ((Zp + 0.95, Zp + 1.0), (Zp + 0.5, Zp + 0.54)):
+                        S.box(kb, min(ax, bx) - 0.02, min(ay, by) - 0.02, max(ax, bx) + 0.02, max(ay, by) + 0.02, zr0, zr1)
+            if lad:
+                nl = max(2, sum(1 for q in mlines if lad[0] - .01 <= q[0] and q[2] <= lad[2] + .01 and lad[1] - .01 <= q[1] and q[3] <= lad[3] + .01))
+                lh = (lad[2] - lad[0]) >= (lad[3] - lad[1]); toward = top or r
+                up = (1 if (toward[0] + toward[2]) / 2 > (lad[0] + lad[2]) / 2 else -1) if lh else (1 if (toward[1] + toward[3]) / 2 > (lad[1] + lad[3]) / 2 else -1)
+                lo, hi_ = (lad[0], lad[2]) if lh else (lad[1], lad[3]); ln_ = hi_ - lo
+                for kk in range(nl):
+                    a = lo + (kk * ln_ / nl if up > 0 else (nl - kk - 1) * ln_ / nl); b = a + ln_ / nl
+                    zt_ = (kk + 1) * Zp / (nl + 1)
+                    if lh: S.box(kb, a, lad[1], b, lad[3], 0, zt_)
+                    else: S.box(kb, lad[0], a, lad[2], b, 0, zt_)
         for (cx, cy), r in circs:
             if r >= 0.5:
                 S.cyl(mk('mesa'), cx, cy, r, z + cfg['TABLE_H'] - 0.05, z + cfg['TABLE_H'], 20); S.cyl(mk('mesa'), cx, cy, 0.06, z, z + cfg['TABLE_H'] - 0.05, 6)
@@ -970,8 +1158,9 @@ def build(ents, cfg):
         seen = []
         for r in srects:
             if any(near_box(r, q, 0.01) for q in seen): continue
+            if any(q != r and q[0] <= r[0] + 1e-6 and q[1] <= r[1] + 1e-6 and q[2] >= r[2] - 1e-6 and q[3] >= r[3] - 1e-6 and not any(near_box(q, dd) for dd in diag) for q in srects) and not any(near_box(r, dd) for dd in diag): continue
             seen.append(r); w, d = r[2] - r[0], r[3] - r[1]; sm, lg = min(w, d), max(w, d)
-            side, dist = wall_side(fl, r); D, Ln, bl = place(r, side)
+            side, dist = wall_side(fl, r); D, Ln, bl, pt = place(r, side)
             cin = [c for c in scircs if r[0] < c[0][0] < r[2] and r[1] < c[0][1] < r[3]]
             if any(near_box(r, q) for q in diag):                           # ducha: receptáculo + vidrio en lados libres + grifería
                 S.box(mm if False else mk('ceramica_bano'), r[0], r[1], r[2], r[3], z, z + 0.07); S.cyl(mm, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, 0.04, z + 0.07, z + 0.075, 8)
@@ -986,7 +1175,9 @@ def build(ents, cfg):
             elif lg >= 1.4 and sm >= 0.75:                                   # bañera
                 S.box(sk, *r, z, z + 0.55)
                 S.box(mk('interior'), r[0] + .07, r[1] + .07, r[2] - .07, r[3] - .07, z + 0.5, z + 0.56)
-            elif sm <= 0.5 and lg <= 0.55:                                    # cisterna
+            elif 0.34 <= sm <= 0.46 and 0.6 <= lg <= 0.8 and not cin:       # inodoro completo
+                build_toilet(bl, pt, D, Ln, z)
+            elif sm <= 0.5 and lg <= 0.55 and not cin:                        # cisterna
                 bl(0, D, 0, Ln, 0, 0.78, 'sanitario', z); bl(-0.01, D + 0.01, -0.01, Ln + 0.01, 0.78, 0.82, 'sanitario', z); bl(D * .4, D * .6, Ln * .45, Ln * .55, 0.82, 0.85, 'metal', z)
             elif cin or (0.4 <= sm and lg <= 1.2):                            # lavamanos
                 if not any(inside(r, q) for q in rects): bl(0.0, D * 0.4, Ln * .3, Ln * .7, 0, 0.85, 'sanitario', z)

@@ -65,7 +65,7 @@ MATS = {
     'gabinete': (0xe9e5dc, 1, None, 1), 'colchon': (0xf2f0ea, 1, None, 1), 'cobija': (0x7d9bb2, 1, None, 1),
     'almohada': (0xffffff, 1, None, 1), 'cabecera': (0x5e432c, 1, 'wood', 1.2), 'sofa': (0x6c7a86, 1, None, 1),
     'metal': (0xb4babf, 1, None, 1), 'interior': (0x9fb3b8, 1, None, 1),
-    'tarima': (0x9b744c, 1, 'wood', 1.2), 'tobogan': (0x2b8de0, 1, None, 1), 'tobogan_b': (0xf2c230, 1, None, 1),
+    'tumbona': (0xe6dcc6, 1, 'fabric', 0.5), 'tarima': (0x9b744c, 1, 'wood', 1.2), 'tobogan': (0x2b8de0, 1, None, 1), 'tobogan_b': (0xf2c230, 1, None, 1),
     'pantalla': (0xf8f8f4, 1, None, 1), 'tv': (0x15171a, 1, None, 1), 'cojin': (0xd9d2c4, 1, None, 1),
 }
 MATS_FLOOR = ('ceramica_bano', 'ceramica_cocina', 'piso_madera', 'porcelanato')
@@ -233,6 +233,29 @@ class Scene:
         self.prism(key, [(p[0] + nx, p[1] + ny), (q[0] + nx, q[1] + ny),
                          (q[0] - nx, q[1] - ny), (p[0] - nx, p[1] - ny)], z0, z1)
 
+def _profile(self, key, prof, y0, y1):
+    """Extruye un perfil (x,z) a lo largo de y (para carrocerías y ruedas)."""
+    p = clean_poly(prof)
+    if len(p) < 3 or y1 - y0 < 1e-6: return
+    for i, j, k in triangulate(p):
+        self._t(key, (p[i][0], y1, p[i][1]), (p[j][0], y1, p[j][1]), (p[k][0], y1, p[k][1]))
+        self._t(key, (p[k][0], y0, p[k][1]), (p[j][0], y0, p[j][1]), (p[i][0], y0, p[i][1]))
+    for i in range(len(p)):
+        a, b = p[i], p[(i + 1) % len(p)]
+        self.quad(key, (a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1]))
+Scene.profile = _profile
+
+def _ring(self, key, cx, cy, r0, r1, z0, z1, seg=28):
+    """Anillo (corona) entre los radios r0<r1."""
+    for i in range(seg):
+        a, b = 2 * math.pi * i / seg, 2 * math.pi * (i + 1) / seg
+        c0, s0, c1, s1 = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+        P = lambda r, c, s_, z: (cx + r * c, cy + r * s_, z)
+        self.quad(key, P(r0, c0, s0, z1), P(r1, c0, s0, z1), P(r1, c1, s1, z1), P(r0, c1, s1, z1))
+        self.quad(key, P(r1, c0, s0, z0), P(r1, c1, s1, z0), P(r1, c1, s1, z1), P(r1, c0, s0, z1))
+        self.quad(key, P(r0, c1, s1, z0), P(r0, c0, s0, z0), P(r0, c0, s0, z1), P(r0, c1, s1, z1))
+Scene.ring = _ring
+
 def bbox(pts):
     xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
     return min(xs), min(ys), max(xs), max(ys)
@@ -364,7 +387,33 @@ def build(ents, cfg):
                 top = 0 if nd is None else -nd
                 if top > -d + 1e-6:
                     S.seg_prism(kf, (ax, ay), (bx, by), 0.05, -d, top)
-        S.box(('base', 'arch', 'agua'), ix0, iy0, ix1, iy1, -0.14, -0.1)
+        S.box(('agua', 'arch', 'agua'), ix0, iy0, ix1, iy1, -0.14, -0.1)
+        # jacuzzi cuadrado empotrado: vaso con borde, su agua 20 cm sobre la de la piscina, asientos, chorros y burbujas
+        if len(pol) >= 4:
+            O, I = bbox(pol[2]['p']), bbox(pol[3]['p']); bench = [bbox(e['p']) for e in pol[4:]]
+            d0 = zone_at((O[0] + O[2]) / 2, (O[1] + O[3]) / 2) or 1.2
+            kw = ('base', 'arch', 'borde'); kc = ('base', 'arch', S.mat(0xe4e0d8, 'slab', 1.0))
+            tl = ('base', 'arch', S.mat(0x5fc3dc, 'tile4', 0.5)); tl2 = ('base', 'arch', S.mat(0x9bdcec, 'tile4', 0.5))
+            zt, zw = 0.30, 0.10                                                         # borde y nivel del agua del jacuzzi
+            S.box(kw, O[0], O[1], O[2], I[1], -d0, zt); S.box(kw, O[0], I[3], O[2], O[3], -d0, zt)
+            S.box(kw, O[0], I[1], I[0], I[3], -d0, zt); S.box(kw, I[2], I[1], O[2], I[3], -d0, zt)
+            S.box(kc, O[0] - 0.03, O[1] - 0.03, O[2] + 0.03, I[1], zt, zt + 0.04); S.box(kc, O[0] - 0.03, I[3], O[2] + 0.03, O[3] + 0.03, zt, zt + 0.04)
+            S.box(kc, O[0] - 0.03, I[1], I[0], I[3], zt, zt + 0.04); S.box(kc, I[2], I[1], O[2] + 0.03, I[3], zt, zt + 0.04)
+            S.box(tl, *I, -d0, -0.45)
+            for b in bench: S.box(tl2, *b, -0.45, -0.12)
+            S.box(('agua', 'arch', 'agua'), *I, zw - 0.02, zw)
+            kj, kb_ = ('base', 'arch', 'metal'), ('base', 'arch', S.mat(0xf4fbff))
+            for e in L(0, 'PISCINA'):                                                    # chorros: círculos pequeños sobre las paredes del vaso
+                if e['t'] == 'CIRCLE' and e['r'] < 0.1 and I[0] - .1 <= e['c'][0] <= I[2] + .1 and I[1] - .1 <= e['c'][1] <= I[3] + .1:
+                    S.box(kj, e['c'][0] - 0.04, e['c'][1] - 0.04, e['c'][0] + 0.04, e['c'][1] + 0.04, -0.08, 0.0)
+            k_ = 0
+            for gx in range(7):
+                for gy in range(7):
+                    px_, py_ = I[0] + 0.15 + (I[2] - I[0] - 0.3) * gx / 6 + 0.05 * ((gy * 3 + gx) % 3 - 1), I[1] + 0.15 + (I[3] - I[1] - 0.3) * gy / 6 + 0.05 * ((gx * 2 + gy) % 3 - 1)
+                    if any(b[0] - .05 <= px_ <= b[2] + .05 and b[1] - .05 <= py_ <= b[3] + .05 for b in bench): continue
+                    k_ += 1
+                    if k_ % 2: S.sphere(kb_, px_, py_, zw + 0.03, 0.035 + 0.012 * (k_ % 3), 0.025, 6, 3)
+            S.box(('base', 'arch', S.mat(0xfff0a8)), I[0] + 0.02, (I[1] + I[3]) / 2 - 0.1, I[0] + 0.04, (I[1] + I[3]) / 2 + 0.1, -0.3, -0.2)
     else:
         S.box(kt, X0, Y0, X1, Y1, -0.6, -0.02)
         S.flat_grid(ks, px0, py0, px1, py1, 0)
@@ -488,6 +537,12 @@ def build(ents, cfg):
         for e in L(fl, 'MUROS_CERCO'):
             if e['t'] == 'SOLID': build_wall(fl, e, cfg['CERCO_H'], 'cerco', ops)
         for e in L(fl, 'TABIQUES'):
+            if e['t'] == 'LINE':                                   # división ligera dibujada como una línea
+                (ax_, ay_), (bx_, by_) = e['p']
+                if math.hypot(bx_ - ax_, by_ - ay_) >= 0.15 and (abs(ax_ - bx_) < 1e-6 or abs(ay_ - by_) < 1e-6):
+                    lr = (min(ax_, bx_) - 0.02, min(ay_, by_) - 0.02, max(ax_, bx_) + 0.02, max(ay_, by_) + 0.02)
+                    S.box((sec[fl], 'arch', 'melamina'), *lr, zbase[fl] + 0.12, zbase[fl] + 1.9); wall_rects[fl].append((lr, 'melamina', 1.9))
+                continue
             if e['t'] != 'SOLID': continue
             cx, cy = centroid(e['p'])
             inside = hb[0] - 0.1 <= cx <= hb[2] + 0.1 and hb[1] - 0.1 <= cy <= hb[3] + 0.1
@@ -598,14 +653,15 @@ def build(ents, cfg):
             if R[0] - 0.05 <= tip[0] <= R[2] + 0.05 and R[1] - 0.05 <= tip[1] <= R[3] + 0.05: ar = dv
         flights.append({'r': R, 'axis': axis, 'n': n, 'dir': ar})
     escalon = ('baja', 'arch', 'escalon')
-    def flight_boxes(f, s, d, ztops, zbot):
+    def flight_boxes(f, s, d, ztops, zbot, key=None):
+        esc_k = key or escalon
         R, axis, n = f['r'], f['axis'], f['n']
         lo, hi = (R[0], R[2]) if axis == 'x' else (R[1], R[3]); ln = hi - lo
         for k in range(n):
             a = s + d * k * ln / n; b = s + d * (k + 1) * ln / n
             a, b = min(a, b), max(a, b)
-            if axis == 'x': S.box(escalon, a, R[1], b, R[3], zbot(k), ztops(k))
-            else: S.box(escalon, R[0], a, R[2], b, zbot(k), ztops(k))
+            if axis == 'x': S.box(esc_k, a, R[1], b, R[3], zbot(k), ztops(k))
+            else: S.box(esc_k, R[0], a, R[2], b, zbot(k), ztops(k))
     def dir_sign(f):
         if f['dir'] is None: return None
         v = f['dir'][0] if f['axis'] == 'x' else f['dir'][1]
@@ -670,13 +726,13 @@ def build(ents, cfg):
         for it in seq:
             if it[0] == 'f':
                 base = idx
-                flight_boxes(it[1], it[2], it[3], lambda k, b=base: (b + k + 1) * h, lambda k: 0)
+                flight_boxes(it[1], it[2], it[3], lambda k, b=base: (b + k + 1) * h, lambda k: 0, ('baja', 'arch', 'piso_madera'))
                 idx += it[1]['n']
                 stair_hole = it[1]['r']          # el último tramo llega al piso de arriba
                 stair_end = (it[1]['axis'], it[2] + it[3] * ((it[1]['r'][2] - it[1]['r'][0]) if it[1]['axis'] == 'x' else (it[1]['r'][3] - it[1]['r'][1])))
             else:
                 idx += 1
-                S.box(escalon, *it[1], 0, idx * h)
+                S.box(('baja', 'arch', 'piso_madera'), *it[1], 0, idx * h)
         if len(seq) == 1: stair_hole = hf[0]['r']
 
     # --- losa entre pisos y techo
@@ -691,6 +747,10 @@ def build(ents, cfg):
             S.box(kl, sx0, hy0, hx0, hy1, H2 - T, H2); S.box(kl, hx1, hy0, sx1, hy1, H2 - T, H2)
         else:
             S.box(kl, sx0, sy0, sx1, sy1, H2 - T, H2)
+        for e in L(1, 'TERRAZA'):                                   # la losa sigue bajo la terraza abierta (y techa el porche)
+            if e['t'] != 'SOLID': continue
+            tx0, ty0, tx1, ty1 = bbox(e['p'])
+            S.box(kl, tx0 - 0.05, ty0 - 0.05, tx1 + 0.05, ty1 + 0.05, H2 - T, H2)
         o = cfg['ROOF_OVERHANG']
         S.box(('techo', 'arch', 'techo'), x0 - o, y0 - o, x1 + o, y1 + o, H2 + cfg['WALL_H'], H2 + cfg['WALL_H'] + T)
     elif house[0]:
@@ -836,7 +896,25 @@ def build(ents, cfg):
                     n = max(1, int((y1 - y0) / 0.3))
                     for i in range(n): S.box(k, x0, y0 + i * (y1 - y0) / n, x1, y0 + i * (y1 - y0) / n + 0.08, zp + 0.18, zp + 0.25)
             elif e['t'] == 'CIRCLE':
-                S.cyl(k, e['c'][0], e['c'][1], e['r'], zbase[fl], zp + 0.18, 8)
+                S.cyl(k, e['c'][0], e['c'][1], e['r'], zbase[fl], (H2 - T) if fl == 0 else zp + 0.18, 8)
+
+    # --- barandas (capa BARANDAS): postes + pasamanos + travesaños (vidrio sobre terrazas; sin vidrio en la piscina)
+    for fl in (0, 1):
+        kbr = (sec[fl], 'arch', 'baranda')
+        for e in L(fl, 'BARANDAS'):
+            if 'p' not in e: continue
+            pts = e['p']; en_pool = bool(fl == 0 and pool_in and pool_in[0] - 0.05 <= pts[0][0] <= pool_in[2] + 0.05 and pool_in[1] - 0.05 <= pts[0][1] <= pool_in[3] + 0.05)
+            zb = -(zone_at(pts[0][0] + 0.3, (pts[0][1] + pts[1][1]) / 2) or 0.4) if en_pool else zbase[fl] + (cfg['FLOOR_FINISH'] if fl else 0)
+            hh = 1.0
+            for a, b in zip(pts, pts[1:]):
+                Ls = math.hypot(b[0] - a[0], b[1] - a[1]); n = max(1, math.ceil(Ls / 1.2))
+                for q in range(n + 1):
+                    u = q / n; px_, py_ = a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
+                    S.box(kbr, px_ - 0.025, py_ - 0.025, px_ + 0.025, py_ + 0.025, zb, zb + hh)
+                S.seg_prism(kbr, a, b, 0.06, zb + hh - 0.03, zb + hh + 0.02)
+                S.seg_prism(kbr, a, b, 0.03, zb + hh * 0.5, zb + hh * 0.5 + 0.03); S.seg_prism(kbr, a, b, 0.03, zb + 0.15, zb + 0.18)
+                if en_pool: S.seg_prism(kbr, a, b, 0.03, zb + hh * 0.75, zb + hh * 0.75 + 0.03)
+                else: S.seg_prism((sec[fl], 'arch', 'vidrio'), a, b, 0.01, zb + 0.2, zb + hh - 0.05)
 
     # --- portones
     for fl in (0, 1):
@@ -963,15 +1041,15 @@ def build(ents, cfg):
         S.prism((sec[cur_fl[0]], 'mob', 'interior'), ell(0.7), z + 0.41, z + 0.415)
     def build_lounger(bl, pt, D, Ln, z, legs):
         key = lambda m: (sec[cur_fl[0]], 'mob', m)
-        for u, v in ((0.05, 0.05), (D - 0.1, 0.05), (0.05, Ln - 0.1), (D - 0.1, Ln - 0.1)): bl(u, u + 0.05, v, v + 0.05, 0, legs, 'metal', z)
-        bl(0.02, D - 0.02, 0.02, Ln - 0.02, legs, legs + 0.05, 'metal', z); bl(0.55, D - 0.01, 0.0, Ln, legs + 0.05, legs + 0.15, 'colchon', z)
+        for u, v in ((0.05, 0.05), (D - 0.1, 0.05), (0.05, Ln - 0.1), (D - 0.1, Ln - 0.1)): bl(u, u + 0.05, v, v + 0.05, 0, legs, 'madera', z)
+        bl(0.02, D - 0.02, 0.02, Ln - 0.02, legs, legs + 0.05, 'madera', z); bl(0.55, D - 0.01, 0.0, Ln, legs + 0.05, legs + 0.15, 'tumbona', z)
         zt = z + legs + 0.15; ub, uf = 0.03, 0.55; rise = 0.40; th = 0.09
         A = lambda u, v, dz: pt(u, v, zt + dz)
         top = [A(uf, 0, 0), A(uf, Ln, 0), A(ub, Ln, rise), A(ub, 0, rise)]
         bot = [A(uf, 0, -th), A(uf, Ln, -th), A(ub, Ln, rise - th), A(ub, 0, rise - th)]
-        S.quad(key('colchon'), *top); S.quad(key('colchon'), *bot)
-        S.quad(key('colchon'), top[3], top[2], bot[2], bot[3]); S.quad(key('colchon'), top[0], top[1], bot[1], bot[0])
-        S.quad(key('colchon'), top[0], top[3], bot[3], bot[0]); S.quad(key('colchon'), top[1], top[2], bot[2], bot[1])
+        S.quad(key('tumbona'), *top); S.quad(key('tumbona'), *bot)
+        S.quad(key('tumbona'), top[3], top[2], bot[2], bot[3]); S.quad(key('tumbona'), top[0], top[1], bot[1], bot[0])
+        S.quad(key('tumbona'), top[0], top[3], bot[3], bot[0]); S.quad(key('tumbona'), top[1], top[2], bot[2], bot[1])
     def build_sofa(bl, D, Ln, z):
         bl(0, 0.22, 0, Ln, 0.0, 0.85, 'sofa', z); bl(0.22, D, 0, Ln, 0.08, 0.42, 'sofa', z)
         bl(0.22, D - 0.03, 0.14, Ln - 0.14, 0.42, 0.53, 'sofa', z)
@@ -986,10 +1064,11 @@ def build(ents, cfg):
             elif e['t'] == 'LWPOLYLINE' and len(e['p']) >= 3: rects.append(bbox(e['p']))
         tables = [(c, r) for c, r in circs if r >= 0.5]
         mlines = [bbox(e['p']) for e in L(fl, 'MOBILIARIO') if e['t'] == 'LINE']
+        sinkrects = [bbox(e['p']) for e in L(fl, 'SANITARIOS') if e['t'] == 'LWPOLYLINE' and len(e['p']) >= 3 and any(c.get('t') == 'CIRCLE' for c in [])] or [bbox(e['p']) for e in L(fl, 'SANITARIOS') if e['t'] == 'LWPOLYLINE' and len(e['p']) >= 3 and 0.3 <= bbox(e['p'])[2] - bbox(e['p'])[0] <= 0.75 and 0.3 <= bbox(e['p'])[3] - bbox(e['p'])[1] <= 0.75]
         def classify(r):
             w, d = r[2] - r[0], r[3] - r[1]; sm, lg = min(w, d), max(w, d)
             lab = label_near(fl, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
-            bedroom = bool(_re.search(r'\brec\b|estudio|master|dormit', lab)); sala = bool(_re.search(r'\bsala\b|estar', lab))
+            bedroom = bool(_re.search(r'\brec\b|estudio|master|dormit|vestidor', lab)); sala = bool(_re.search(r'\bsala\b|estar', lab))
             if sm * lg > 15: return 'platform'
             if 1.6 <= sm and lg <= 2.6 and sm * lg >= 3.0: return 'bed'
             if 0.9 <= sm <= 1.15 and lg >= 3.0: return 'slide'
@@ -1005,8 +1084,10 @@ def build(ents, cfg):
                 if 0.7 <= sm and lg <= 0.95: return 'armchair'
                 if 0.45 <= sm <= 0.75 and 0.9 <= lg <= 1.5: return 'coffee'
                 if 0.3 <= sm and lg <= 0.55: return 'sidetable'
+            if sm <= 0.65 and lg >= 0.9 and any(r[0] <= q[0] and q[2] <= r[2] and r[1] <= q[1] and q[3] <= r[3] for q in sinkrects): return 'cabinet'
             if sm <= 0.65 and lg >= 0.9:
                 return 'wardrobe' if bedroom and wall_side(fl, r)[1] < 0.25 and lg >= 1.2 else ('cabinet' if wall_side(fl, r)[1] < 0.25 else 'bench')
+            if fl == 0 and sm >= 0.3 and lg <= 0.5 and pool_in and zone_at((r[0] + r[2]) / 2, (r[1] + r[3]) / 2) is not None: return 'pooltable'
             if 0.3 <= sm and lg <= 0.7: return 'nightstand'
             return 'generic'
         kinds = [classify(r) for r in rects]
@@ -1057,12 +1138,18 @@ def build(ents, cfg):
                 D, Ln, bl, pt = place(r, side)
                 if D > Ln: side = {'W': 'S', 'E': 'S', 'S': 'W', 'N': 'W'}[side]; D, Ln, bl, pt = place(r, side)
                 build_dj(bl, D, Ln, z)
+            elif k == 'pooltable':
+                cxm, cym = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2; zz = z - (zone_at(cxm, cym) or 0.0)
+                S.cyl(mk('madera'), cxm, cym, 0.2, zz + 0.0, zz + 0.03, 12); S.cyl(mk('metal'), cxm, cym, 0.035, zz + 0.03, zz + 0.5, 8); S.cyl(mk('madera'), cxm, cym, 0.22, zz + 0.5, zz + 0.54, 14)
             elif k == 'lounger':
                 cxl, cyl = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
                 dwat = zone_at(cxl, cyl) if fl == 0 else None
                 ln_ = [q for q in mlines if r[0] - .01 <= q[0] and q[2] <= r[2] + .01 and r[1] - .01 <= q[1] and q[3] <= r[3] + .01]
                 horiz = (r[2] - r[0]) >= (r[3] - r[1])
-                if ln_:
+                pcx, pcy = ((pool_in[0] + pool_in[2]) / 2, (pool_in[1] + pool_in[3]) / 2) if pool_in else (None, None)
+                if pool_in and fl == 0 and math.hypot(cxl - pcx, cyl - pcy) < 14:    # el respaldo queda del lado opuesto a la piscina: miran hacia ella
+                    side = (('E' if cxl > pcx else 'W') if horiz else ('N' if cyl > pcy else 'S'))
+                elif ln_:
                     q = ln_[0]; qc = ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2)
                     side = (('W' if qc[0] < cxl else 'E') if horiz else ('S' if qc[1] < cyl else 'N'))
                 else: side = 'W' if horiz else 'S'
@@ -1091,12 +1178,12 @@ def build(ents, cfg):
         for r, k in zip(rects, kinds):                                     # tobogán: torre + plataforma + canal sobre la piscina
             if k != 'slide': continue
             top = next((q for q, kk in zip(rects, kinds) if kk == 'slidetop'), None); lad = next((q for q, kk in zip(rects, kinds) if kk == 'ladder'), None)
-            kb = ('baja', 'arch', 'metal'); Zp = 2.0
+            kb = ('baja', 'arch', 'metal'); Zp = 1.45
             horiz = (r[2] - r[0]) >= (r[3] - r[1])
             if top: hi = ('E' if top[0] >= r[2] - 0.05 else 'W') if horiz else ('N' if top[1] >= r[3] - 0.05 else 'S')
             else: hi = 'E' if horiz else 'N'
             D, Ln, bl, pt = place(r, hi)
-            N = 18; ze = 0.30
+            N = 18; ze = 0.25
             zc = lambda t: ze + (Zp - ze) * (1 - t * t * (3 - 2 * t))
             def sbox(ua, ub, va, vb, d0, d1, mat):
                 za, zb = zc(ua / D), zc(ub / D); key = ('baja', 'arch', mat)
@@ -1109,7 +1196,7 @@ def build(ents, cfg):
             for i in range(N):
                 ua, ub = D * i / N, D * (i + 1) / N
                 sbox(ua, ub, 0.0, Ln, -0.06, 0.0, 'tobogan')
-                sbox(ua, ub, 0.0, 0.09, -0.06, 0.26, 'tobogan_b'); sbox(ua, ub, Ln - 0.09, Ln, -0.06, 0.26, 'tobogan_b')
+                sbox(ua, ub, 0.0, 0.08, -0.06, 0.20, 'tobogan_b'); sbox(ua, ub, Ln - 0.08, Ln, -0.06, 0.20, 'tobogan_b')
             for u in [1.0 + 1.3 * j for j in range(4)]:
                 x_, y_, _ = pt(u, Ln / 2, 0)
                 if (not pool_in or not (pool_in[0] <= x_ <= pool_in[2] and pool_in[1] <= y_ <= pool_in[3])) and zc(u / D) > 0.5:
@@ -1117,12 +1204,12 @@ def build(ents, cfg):
             if top:
                 S.box(('baja', 'arch', 'tobogan_b'), *top, Zp - 0.1, Zp)
                 for cxp, cyp in ((top[0] + .05, top[1] + .05), (top[2] - .05, top[1] + .05), (top[0] + .05, top[3] - .05), (top[2] - .05, top[3] - .05)):
-                    S.cyl(kb, cxp, cyp, 0.05, 0, Zp + 1.0, 8)
+                    S.cyl(kb, cxp, cyp, 0.05, 0, Zp + 0.9, 8)
                 near = lambda a, b, c, d_, q_: q_ is not None and (min(a, c) <= q_[2] + 0.12 and max(a, c) >= q_[0] - 0.12 and min(b, d_) <= q_[3] + 0.12 and max(b, d_) >= q_[1] - 0.12)
                 for (ax, ay, bx, by) in ((top[0], top[1], top[2], top[1]), (top[2], top[1], top[2], top[3]), (top[2], top[3], top[0], top[3]), (top[0], top[3], top[0], top[1])):
                     mxp, myp = (ax + bx) / 2, (ay + by) / 2
                     if near(mxp, myp, mxp, myp, r) or near(mxp, myp, mxp, myp, lad): continue
-                    for zr0, zr1 in ((Zp + 0.95, Zp + 1.0), (Zp + 0.5, Zp + 0.54)):
+                    for zr0, zr1 in ((Zp + 0.85, Zp + 0.9), (Zp + 0.45, Zp + 0.49)):
                         S.box(kb, min(ax, bx) - 0.02, min(ay, by) - 0.02, max(ax, bx) + 0.02, max(ay, by) + 0.02, zr0, zr1)
             if lad:
                 nl = max(2, sum(1 for q in mlines if lad[0] - .01 <= q[0] and q[2] <= lad[2] + .01 and lad[1] - .01 <= q[1] and q[3] <= lad[3] + .01))
@@ -1165,10 +1252,13 @@ def build(ents, cfg):
             if any(near_box(r, q) for q in diag):                           # ducha: receptáculo + vidrio en lados libres + grifería
                 S.box(mm if False else mk('ceramica_bano'), r[0], r[1], r[2], r[3], z, z + 0.07); S.cyl(mm, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2, 0.04, z + 0.07, z + 0.075, 8)
                 gz = z + 0.07
+                mids = {'W': (r[0] - .03, (r[1] + r[3]) / 2), 'E': (r[2] + .03, (r[1] + r[3]) / 2), 'S': ((r[0] + r[2]) / 2, r[1] - .03), 'N': ((r[0] + r[2]) / 2, r[3] + .03)}
+                walled = [sd_ for sd_ in 'WESN' if wall_d(fl, *mids[sd_]) <= 0.12]
                 for sd, box_ in (('W', (r[0] - 0.01, r[1], r[0] + 0.01, r[3])), ('E', (r[2] - 0.01, r[1], r[2] + 0.01, r[3])),
                                  ('S', (r[0], r[1] - 0.01, r[2], r[1] + 0.01)), ('N', (r[0], r[3] - 0.01, r[2], r[3] + 0.01))):
-                    mid = {'W': (r[0] - .03, (r[1] + r[3]) / 2), 'E': (r[2] + .03, (r[1] + r[3]) / 2), 'S': ((r[0] + r[2]) / 2, r[1] - .03), 'N': ((r[0] + r[2]) / 2, r[3] + .03)}[sd]
-                    if wall_d(fl, *mid) > 0.12: S.box(mk('vidrio'), *box_, gz, gz + 1.95)
+                    if sd in walled: continue
+                    if len(walled) == 1 and (sd in 'WE') == (walled[0] in 'WE'): continue     # con un solo muro: vidrio solo en los laterales, frente abierto
+                    S.box(mk('vidrio'), *box_, gz, gz + 1.95)
                 sdx = {'W': (r[0] + .06, r[1] + .1, r[0] + .1, r[3] - .1), 'E': (r[2] - .1, r[1] + .1, r[2] - .06, r[3] - .1),
                        'S': (r[0] + .1, r[1] + .06, r[2] - .1, r[1] + .1), 'N': (r[0] + .1, r[3] - .1, r[2] - .1, r[3] - .06)}[side]
                 S.box(mm, *sdx, z + 1.0, z + 1.04); S.cyl(mm, (sdx[0] + sdx[2]) / 2, (sdx[1] + sdx[3]) / 2, 0.1, z + 2.0, z + 2.03, 10)
@@ -1177,6 +1267,9 @@ def build(ents, cfg):
                 S.box(mk('interior'), r[0] + .07, r[1] + .07, r[2] - .07, r[3] - .07, z + 0.5, z + 0.56)
             elif 0.34 <= sm <= 0.46 and 0.6 <= lg <= 0.8 and not cin:       # inodoro completo
                 build_toilet(bl, pt, D, Ln, z)
+            elif 0.26 <= sm <= 0.34 and 0.30 <= lg <= 0.38 and not cin:     # orinal de pared
+                bl(0.0, D * 0.55, Ln * 0.1, Ln * 0.9, 0.5, 1.05, 'sanitario', z); bl(D * 0.5, D, Ln * 0.2, Ln * 0.8, 0.45, 0.6, 'sanitario', z)
+                bl(0.0, 0.05, Ln * 0.3, Ln * 0.7, 1.05, 1.2, 'metal', z); bl(D * 0.1, D * 0.5, Ln * 0.3, Ln * 0.7, 0.5, 0.52, 'interior', z)
             elif sm <= 0.5 and lg <= 0.55 and not cin:                        # cisterna
                 bl(0, D, 0, Ln, 0, 0.78, 'sanitario', z); bl(-0.01, D + 0.01, -0.01, Ln + 0.01, 0.78, 0.82, 'sanitario', z); bl(D * .4, D * .6, Ln * .45, Ln * .55, 0.82, 0.85, 'metal', z)
             elif cin or (0.4 <= sm and lg <= 1.2):                            # lavamanos
@@ -1206,15 +1299,50 @@ def build(ents, cfg):
             else:
                 S.box(mk('puerta'), min(cx, en[0]), cy - t / 2, max(cx, en[0]), cy + t / 2, z + 0.02, z + cfg['DOOR_H'] - 0.05)
 
-    # --- autos
+    # --- autos: una camioneta y un SUV sobre cada huella dibujada en AUTOS (frente hacia el oeste)
+    def build_car(fl, bx0, by0, bx1, by1, kind, z):
+        Lc = bx1 - bx0; k = Lc / 4.5; W = by1 - by0
+        K = lambda m: (sec[fl], 'mob', m)
+        pc = S.mat(0x2f3f58 if kind == 'suv' else 0xb8c0c8)
+        paint, glass, tire = K(pc), K(S.mat(0x16202b)), K('rueda')
+        hub, light, red, dark = K(S.mat(0xc8ccd0)), K(S.mat(0xfff3c4)), K(S.mat(0xc21f1f)), K(S.mat(0x15161a))
+        X = lambda u: bx0 + u * k
+        def prof(pts): return [(X(u), z + h) for u, h in pts]
+        ya, yb = by0 + 0.06, by1 - 0.06
+        if kind == 'suv':
+            S.profile(paint, prof([(0.05, 0.30), (0.0, 0.55), (0.1, 0.84), (1.25, 0.98), (4.35, 1.05), (4.5, 0.85), (4.45, 0.35), (4.3, 0.30)]), ya, yb)
+            S.profile(glass, prof([(1.25, 0.98), (2.0, 1.52), (3.95, 1.55), (4.4, 1.1), (4.35, 0.98)]), ya + 0.07, yb - 0.07)
+            S.profile(paint, prof([(1.95, 1.50), (2.0, 1.56), (4.0, 1.58), (4.05, 1.50)]), ya + 0.05, yb - 0.05)
+            for u0_, u1_ in ((2.9, 3.02), (1.95, 2.07), (3.9, 4.02)):                    # pilares
+                for yy in (ya + 0.04, yb - 0.11): S.box(paint, X(u0_), yy, X(u1_), yy + 0.07, z + 1.0, z + 1.52)
+            S.box(paint, X(2.0), ya + 0.1, X(3.95), yb - 0.1, z + 1.58, z + 1.62)        # barras de techo
+        else:
+            S.profile(paint, prof([(0.05, 0.30), (0.0, 0.55), (0.1, 0.84), (1.3, 0.98), (3.05, 1.0), (3.05, 0.86), (4.5, 0.86), (4.45, 0.35), (4.3, 0.30)]), ya, yb)
+            S.profile(glass, prof([(1.3, 0.98), (1.95, 1.62), (2.9, 1.65), (3.05, 1.0)]), ya + 0.07, yb - 0.07)
+            S.profile(paint, prof([(1.9, 1.60), (1.95, 1.68), (2.95, 1.70), (3.0, 1.60)]), ya + 0.05, yb - 0.05)
+            for u0_, u1_ in ((2.0, 2.1), (2.9, 3.03)):
+                for yy in (ya + 0.04, yb - 0.11): S.box(paint, X(u0_), yy, X(u1_), yy + 0.07, z + 1.0, z + 1.62)
+            S.box(paint, X(3.05), ya, X(4.5), ya + 0.08, z + 0.86, z + 1.12); S.box(paint, X(3.05), yb - 0.08, X(4.5), yb, z + 0.86, z + 1.12)
+            S.box(paint, X(4.4), ya, X(4.5), yb, z + 0.86, z + 1.1); S.box(dark, X(3.1), ya + 0.08, X(4.4), yb - 0.08, z + 0.80, z + 0.88)
+        S.box(light, X(0.0), ya + 0.1, X(0.05), ya + 0.45, z + 0.66, z + 0.78); S.box(light, X(0.0), yb - 0.45, X(0.05), yb - 0.1, z + 0.66, z + 0.78)
+        S.box(dark, X(-0.01), ya + 0.5, X(0.04), yb - 0.5, z + 0.5, z + 0.7)                  # parrilla
+        S.box(dark, X(-0.03), ya + 0.05, X(0.1), yb - 0.05, z + 0.3, z + 0.45)                # parachoques delantero
+        S.box(dark, X(4.45), ya + 0.05, X(4.53), yb - 0.05, z + 0.3, z + 0.45)
+        S.box(red, X(4.47), ya + 0.08, X(4.51), ya + 0.4, z + 0.62, z + 0.78); S.box(red, X(4.47), yb - 0.4, X(4.51), yb - 0.08, z + 0.62, z + 0.78)
+        for yy in (ya + 0.0, yb - 0.1): S.box(paint, X(1.35), yy - 0.07 if yy < by0 + 0.5 else yy + 0.07 - 0.0, X(1.5), yy + 0.1 - 0.07 if yy < by0 + 0.5 else yy + 0.17, z + 1.0, z + 1.1)   # retrovisores
+        for ucx in (0.95, 3.65):
+            for y0_, y1_ in ((by0, by0 + 0.27), (by1 - 0.27, by1)):
+                ph = [(X(ucx) + 0.37 * math.cos(2 * math.pi * i_ / 14), z + 0.37 + 0.37 * math.sin(2 * math.pi * i_ / 14)) for i_ in range(14)]
+                S.profile(tire, ph, y0_, y1_)
+                hp = [(X(ucx) + 0.2 * math.cos(2 * math.pi * i_ / 10), z + 0.37 + 0.2 * math.sin(2 * math.pi * i_ / 10)) for i_ in range(10)]
+                yo = y0_ - 0.01 if y0_ == by0 else y1_ - 0.01
+                S.profile(hub, hp, yo, yo + 0.02)
+    cars = []
     for fl in (0, 1):
-        z = zbase[fl]
         for e in L(fl, 'AUTOS'):
-            if e['t'] != 'LWPOLYLINE': continue
-            a = abs(area2(e['p'])) / 2
-            if a > 4: S.prism((sec[fl], 'mob', 'auto'), e['p'], z + 0.2, z + 0.8)
-            elif a > 1: S.prism((sec[fl], 'mob', 'auto_cabina'), e['p'], z + 0.8, z + 1.35)
-            else: S.prism((sec[fl], 'mob', 'rueda'), e['p'], z, z + 0.4)
+            if e['t'] == 'LWPOLYLINE' and abs(area2(e['p'])) / 2 > 4: cars.append((fl, bbox(e['p'])))
+    for n_, (fl, b) in enumerate(sorted(cars, key=lambda c: -c[1][1])):
+        build_car(fl, *b, 'suv' if n_ % 2 == 0 else 'pickup', zbase[fl])
 
     info['house'] = house
     info['escaleras'] = (len(flights), len(landings))
@@ -1229,7 +1357,7 @@ PLAN_STYLE = {   # capa: (trazo, relleno, grosor)
     'VENTANAS': ('#16a5c7', None, .03), 'PISCINA': ('#1990c9', None, .03), 'PISCINA_FONDO': ('#1990c9', '#bfe6f6', .02),
     'VEGETACION': ('#3a9a3a', None, .02), 'CESPED': ('#7fb069', '#d6ecc4', .02), 'CAMINITOS': ('#a58f6b', '#e8dcc3', .02),
     'VIALIDAD': ('#777', '#cfcfcf', .02), 'TERRAZA': ('#a07040', '#ecd9bd', .02), 'PERGOLAS': ('#a07040', None, .03),
-    'ESCALERAS': ('#6a4fb3', None, .02), 'AUTOS': ('#445', None, .02), 'PARCELA': ('#d4452f', None, .06),
+    'ESCALERAS': ('#6a4fb3', None, .02), 'AUTOS': ('#445', None, .02), 'BARANDAS': ('#8a5a2b', None, .04), 'PARCELA': ('#d4452f', None, .06),
     'PORTONES': ('#333', None, .05), 'RUTA_AUTO': ('#999', None, .02), 'COTAS': ('#888', None, .015),
     'LEYENDA': ('#444', None, .015), 'NUMERACION': ('#888', None, .015), 'TEXTO': ('#111', None, .02),
 }

@@ -7,8 +7,16 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2;font:13px system-ui,sans-serif;color:#222}
   canvas{display:block;touch-action:none}
-  #ui{position:fixed;top:10px;left:10px;background:rgba(255,255,255,.88);backdrop-filter:blur(6px);
-      border-radius:10px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.18);max-width:210px;user-select:none}
+  #ui{position:fixed;top:58px;left:10px;max-height:calc(100vh - 150px);overflow-y:auto;overscroll-behavior:contain;background:rgba(255,255,255,.88);backdrop-filter:blur(6px);
+      border-radius:10px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.18);max-width:min(230px,78vw);user-select:none}
+  #ui.hid{display:none}
+  #menu{position:fixed;top:10px;left:10px;z-index:5;width:40px;height:40px;border:0;border-radius:10px;background:rgba(255,255,255,.92);box-shadow:0 2px 10px rgba(0,0,0,.2);font-size:20px;cursor:pointer}
+  #joy{position:fixed;left:22px;bottom:26px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.35);border:2px solid rgba(255,255,255,.8);display:none;touch-action:none;z-index:4}
+  #joy i{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(43,108,176,.85)}
+  #elev{position:fixed;right:22px;bottom:26px;display:none;flex-direction:column;gap:10px;z-index:4}
+  #elev button{width:52px;height:52px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:rgba(43,108,176,.8);color:#fff;font-size:20px;touch-action:none}
+  body.touch #joy,body.touch.walking #joy{display:none} body.touch.walking #joy{display:block} body.touch.walking #elev{display:flex}
+  @media (pointer:coarse){#ui button{padding:9px 12px;font-size:15px} #ui label{padding:5px 0;font-size:15px} #ui input[type=range]{height:28px} #planx{padding:10px 16px;font-size:15px}}
   #ui h1{font-size:13px;margin:0 0 6px;font-weight:650}
   #ui .row{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
   #ui button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:4px 8px;cursor:pointer;font:inherit}
@@ -23,9 +31,11 @@
   #planx{position:absolute;top:10px;right:14px;z-index:11;border:0;background:#222;color:#fff;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
   #planh{position:absolute;bottom:10px;left:14px;z-index:11;background:rgba(255,255,255,.85);border-radius:6px;padding:4px 8px;font-size:12px}
   #help{position:fixed;bottom:10px;left:10px;background:rgba(255,255,255,.8);border-radius:8px;padding:6px 10px;font-size:12px}
+  @media (max-width:760px){#help{top:10px;bottom:auto;left:auto;right:10px;max-width:46vw;font-size:11px}}
 </style>
 </head>
 <body>
+<button id="menu" aria-label="Menú">☰</button>
 <div id="ui">
   <h1>__TITLE__</h1>
   <div class="row" id="views"></div>
@@ -33,8 +43,8 @@
   <div class="row"><button id="planbtn">🗺 Ver plano</button></div>
   <hr>
   <label><input type="checkbox" id="c_alta" checked> Planta alta</label>
-  <label><input type="checkbox" id="c_losa" checked> Losa entre pisos</label>
   <label><input type="checkbox" id="c_techo" checked> Techos</label>
+  <label><input type="checkbox" id="c_agua" checked> Agua de la piscina</label>
   <label><input type="checkbox" id="c_veg" checked> Vegetación</label>
   <label><input type="checkbox" id="c_mob" checked> Mobiliario y autos</label>
   <hr>
@@ -46,6 +56,8 @@
 </div>
 <div id="plan"><button id="planx">✕ Cerrar</button><div id="planbox"></div><div id="planh">Rueda: zoom · Arrastrar: mover · Doble clic: ajustar · Esc: cerrar</div></div>
 <div id="help"></div>
+<div id="joy"><i></i></div>
+<div id="elev"><button id="eu">▲</button><button id="ed">▼</button></div>
 <script>__THREE__</script>
 <script>
 const DATA = __DATA__;
@@ -88,6 +100,9 @@ function blobs(g, s, n, rmin, rmax, alpha, shade) {   // manchas que "envuelven"
 }
 const KINDS = {
   plaster: () => canvasTex((g, s) => { noise(g, s, 246, 6); blobs(g, s, 40, 20, 60, .018, -1); }),
+  fabric: () => canvasTex((g, s) => { noise(g, s, 232, 10);
+    for (let i = 0; i < s; i += 4) { g.fillStyle = 'rgba(90,80,60,.16)'; g.fillRect(i, 0, 1.5, s); g.fillRect(0, i, s, 1.5); }
+    for (let i = 0; i < s; i += 32) { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(0, i, s, 6); } }),
   concrete: () => canvasTex((g, s) => { noise(g, s, 220, 16); blobs(g, s, 40, 10, 50, .035, 120); blobs(g, s, 20, 20, 60, .03, 255); }),
   slab: () => canvasTex((g, s) => { noise(g, s, 218, 22); blobs(g, s, 25, 10, 50, .07, 120);
     g.fillStyle = 'rgba(70,70,70,.55)'; g.fillRect(0, 0, s, 3); g.fillRect(0, 0, 3, s); }),
@@ -277,11 +292,12 @@ setSun(16, true);
 // ───────── capas / calidad
 const $ = id => document.getElementById(id);
 function applyVis() {
-  const alta = $('c_alta').checked, roofOn = alta && $('c_techo').checked && $('c_losa').checked;
+  const alta = $('c_alta').checked, roofOn = alta && $('c_techo').checked;
   for (const m of meshes) {
     const {sec, tag} = m.userData; let v = true;
     if (sec === 'alta' && !alta) v = false;
-    if (sec === 'losa' && !$('c_losa').checked) v = false;
+    if (sec === 'losa' && !alta) v = false;
+    if (sec === 'agua' && !$('c_agua').checked) v = false;
     if (sec === 'techo' && !($('c_techo').checked && alta)) v = false;
     if (tag === 'veg' && !$('c_veg').checked) v = false;
     if (tag === 'mob' && !$('c_mob').checked) v = false;
@@ -297,9 +313,16 @@ function applyQuality() {
   sun.castShadow = sh; renderer.shadowMap.enabled = sh;
   for (const m of Object.values(mats)) m.needsUpdate = true;
 }
-for (const id of ['c_alta', 'c_losa', 'c_techo', 'c_veg', 'c_mob']) $(id).onchange = applyVis;
+for (const id of ['c_alta', 'c_techo', 'c_agua', 'c_veg', 'c_mob']) $(id).onchange = applyVis;
 for (const id of ['c_tex', 'c_ao', 'c_sh']) $(id).onchange = applyQuality;
-if (!DATA.hasAlta) for (const id of ['c_alta', 'c_losa', 'c_techo']) $(id).parentElement.style.display = 'none';
+if (!DATA.hasAlta) for (const id of ['c_alta', 'c_techo']) $(id).parentElement.style.display = 'none';
+
+// ───────── menú plegable (cerrado en móvil, abierto en PC) y modo táctil
+const SMALL = innerWidth < 760 || matchMedia('(pointer:coarse)').matches;
+if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
+if (SMALL) $('ui').classList.add('hid');
+$('menu').onclick = () => $('ui').classList.toggle('hid');
+const fold = () => { if (SMALL) $('ui').classList.add('hid'); };
 
 // ───────── plano del DXF (ventana emergente con zoom y arrastre)
 (function () {
@@ -312,15 +335,23 @@ if (!DATA.hasAlta) for (const id of ['c_alta', 'c_losa', 'c_techo']) $(id).paren
     W = vb.width; H = vb.height; svg.setAttribute('width', bw); svg.setAttribute('height', bw * H / W);
     k = Math.min(1, bh / (bw * H / W)); tx = (bw - bw * k) / 2; ty = (bh - bw * H / W * k) / 2; apply(); }
   const open = () => { pl.classList.add('on'); fit(); }, close = () => pl.classList.remove('on');
-  document.getElementById('planbtn').onclick = open; document.getElementById('planx').onclick = close;
+  document.getElementById('planbtn').onclick = () => { open(); fold(); }; document.getElementById('planx').onclick = close;
   addEventListener('keydown', e => { if (e.key === 'Escape' && pl.classList.contains('on')) { close(); e.stopPropagation(); } }, true);
   box.addEventListener('wheel', e => { e.preventDefault(); const r = box.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
     const f = Math.exp(-e.deltaY * 0.0015), k2 = Math.min(40, Math.max(0.2, k * f));
     tx = mx - (mx - tx) * k2 / k; ty = my - (my - ty) * k2 / k; k = k2; apply(); }, {passive: false});
-  let drag = null;
-  box.addEventListener('pointerdown', e => { drag = [e.clientX - tx, e.clientY - ty]; box.setPointerCapture(e.pointerId); box.style.cursor = 'grabbing'; });
-  box.addEventListener('pointermove', e => { if (drag) { tx = e.clientX - drag[0]; ty = e.clientY - drag[1]; apply(); } });
-  box.addEventListener('pointerup', () => { drag = null; box.style.cursor = 'grab'; });
+  const pp = new Map(); let pin = null;
+  const zoomAt = (mx, my, k2) => { k2 = Math.min(40, Math.max(0.2, k2)); tx = mx - (mx - tx) * k2 / k; ty = my - (my - ty) * k2 / k; k = k2; };
+  box.addEventListener('pointerdown', e => { pp.set(e.pointerId, {x: e.clientX, y: e.clientY}); pin = null; box.setPointerCapture(e.pointerId); box.style.cursor = 'grabbing'; });
+  box.addEventListener('pointermove', e => {
+    const q = pp.get(e.pointerId); if (!q) return; const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+    if (pp.size >= 2) {
+      const [a, b] = [...pp.values()], d = Math.hypot(a.x - b.x, a.y - b.y), r = box.getBoundingClientRect(), mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+      if (pin) { tx += mx - pin.mx; ty += my - pin.my; zoomAt(mx, my, k * d / pin.d); } pin = {d, mx, my}; apply();
+    } else { tx += dx; ty += dy; apply(); }
+  });
+  const pend = e => { pp.delete(e.pointerId); pin = null; if (!pp.size) box.style.cursor = 'grab'; };
+  box.addEventListener('pointerup', pend); box.addEventListener('pointercancel', pend);
   box.addEventListener('dblclick', fit);
   if (location.hash.includes('plano')) open();
 })();
@@ -347,7 +378,7 @@ const VIEWS = {
 };
 for (const [name, fn] of Object.entries(VIEWS)) {
   const b = document.createElement('button'); b.textContent = name;
-  b.onclick = () => { setWalk(false); fn(); applyCam(); }; $('views').appendChild(b);
+  b.onclick = () => { setWalk(false); fn(); applyCam(); fold(); }; $('views').appendChild(b);
 }
 VIEWS['Aérea'](); applyCam();
 function setWalk(on) {
@@ -356,29 +387,55 @@ function setWalk(on) {
             walk.yaw = e[1] < cz ? Math.PI : 0; walk.pitch = 0; walk.elev = 0; }
   help(); applyCam();
 }
-$('walk').onclick = () => setWalk(!walking);
-$('shot').onclick = () => { renderer.render(scene, camera); const a = document.createElement('a'); a.download = DATA.title + '.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); };
+$('walk').onclick = () => { setWalk(!walking); fold(); };
+$('shot').onclick = () => { fold(); renderer.render(scene, camera); const a = document.createElement('a'); a.download = DATA.title + '.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); };
 function help() {
-  $('help').innerHTML = walking
+  document.body.classList.toggle('walking', walking);
+  $('help').innerHTML = document.body.classList.contains('touch')
+    ? (walking ? '1 dedo: mirar · joystick: caminar · ▲▼: subir/bajar' : '1 dedo: girar · 2 dedos: zoom y desplazar')
+    : walking
     ? 'Arrastra: mirar · <b>W A S D</b> / flechas: mover · Shift: correr · Q/E: bajar/subir · Esc: salir'
     : 'Arrastra: girar · Clic derecho o Shift+arrastrar: desplazar · Rueda: zoom';
 }
 help();
 
-let drag = null; const keys = {}; const cv = renderer.domElement;
+const keys = {}; const cv = renderer.domElement; const ptrs = new Map(); let pinch = null;
 cv.addEventListener('contextmenu', e => e.preventDefault());
-cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; cv.setPointerCapture(e.pointerId); });
-cv.addEventListener('pointerup', () => drag = null);
+function panBy(dx, dy) {
+  const k = orbit.d * 0.0016, rx = Math.cos(orbit.th), rz = -Math.sin(orbit.th), fx = -Math.sin(orbit.th), fz = -Math.cos(orbit.th);
+  orbit.tx += (-dx * rx + dy * fx) * k; orbit.tz += (-dx * rz + dy * fz) * k;
+}
+cv.addEventListener('pointerdown', e => { ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}); pinch = null; cv.setPointerCapture(e.pointerId); fold(); });
+const pend = e => { ptrs.delete(e.pointerId); pinch = null; };
+cv.addEventListener('pointerup', pend); cv.addEventListener('pointercancel', pend);
 cv.addEventListener('pointermove', e => {
-  if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size >= 2) {                                           // pellizco: zoom + desplazar con dos dedos
+    if (walking) return;
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (pinch) { orbit.d = Math.max(3, Math.min(250, orbit.d * pinch.d / d)); panBy(mx - pinch.mx, my - pinch.my); }
+    pinch = {d, mx, my}; applyCam(); return;
+  }
   if (walking) { walk.yaw -= dx * 0.004; walk.pitch = Math.max(-1.4, Math.min(1.4, walk.pitch - dy * 0.004)); }
-  else if (drag.pan) {
-    const k = orbit.d * 0.0016, rx = Math.cos(orbit.th), rz = -Math.sin(orbit.th), fx = -Math.sin(orbit.th), fz = -Math.cos(orbit.th);
-    orbit.tx += (-dx * rx + dy * fx) * k; orbit.tz += (-dx * rz + dy * fz) * k;
-  } else { orbit.th -= dx * 0.006; orbit.ph = Math.max(0.001, Math.min(1.5, orbit.ph - dy * 0.005)); }
+  else if (p.pan) panBy(dx, dy);
+  else { orbit.th -= dx * 0.006; orbit.ph = Math.max(0.001, Math.min(1.5, orbit.ph - dy * 0.005)); }
   applyCam();
 });
+// joystick y botones de altura (táctil, solo al caminar)
+const vj = {f: 0, s: 0, up: 0};
+(function () {
+  const joy = $('joy'), knob = joy.firstElementChild; let id = null;
+  const set = e => { const r = joy.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
+    const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } knob.style.transform = `translate(${x * 35}px,${y * 35}px)`;
+    vj.s = Math.abs(x) < 0.15 ? 0 : x; vj.f = Math.abs(y) < 0.15 ? 0 : -y; };
+  joy.addEventListener('pointerdown', e => { id = e.pointerId; joy.setPointerCapture(id); set(e); e.stopPropagation(); });
+  joy.addEventListener('pointermove', e => { if (e.pointerId === id) set(e); });
+  const end = e => { if (e.pointerId === id) { id = null; vj.f = vj.s = 0; knob.style.transform = ''; } };
+  joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
+  for (const [bid, v] of [['eu', 1], ['ed', -1]]) { const b = $(bid);
+    b.addEventListener('pointerdown', e => { vj.up = v; b.setPointerCapture(e.pointerId); }); b.addEventListener('pointerup', () => vj.up = 0); b.addEventListener('pointercancel', () => vj.up = 0); }
+})();
 cv.addEventListener('wheel', e => { e.preventDefault(); if (walking) return;
   orbit.d = Math.max(3, Math.min(250, orbit.d * Math.exp(e.deltaY * 0.001))); applyCam(); }, {passive: false});
 addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key === 'Escape') setWalk(false); });
@@ -390,12 +447,12 @@ let last = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (walking) {
-    const sp = (keys.shift ? 6 : 2.6) * dt;
-    const f = (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0);
-    const s = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
+    const sp = (keys.shift ? 6 : 2.6) * dt, cl = v => Math.max(-1, Math.min(1, v));
+    const f = cl((keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0) + vj.f);
+    const s = cl((keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0) + vj.s);
     walk.x += (-Math.sin(walk.yaw) * f + Math.cos(walk.yaw) * s) * sp;
     walk.z += (-Math.cos(walk.yaw) * f - Math.sin(walk.yaw) * s) * sp;
-    walk.elev += ((keys.e ? 1 : 0) - (keys.q ? 1 : 0)) * 2 * dt;
+    walk.elev += ((keys.e ? 1 : 0) - (keys.q ? 1 : 0) + vj.up) * 2 * dt;
     walk.elev = Math.max(-1.4, Math.min(DATA.floorH * 3, walk.elev));
     applyCam();
   }
@@ -408,7 +465,7 @@ function loop(t) {
   if (VIEWS[h]) { VIEWS[h](); applyCam(); } if (h === 'Caminar') setWalk(true);
   for (const o of hs.slice(1)) {
     if (o === 'sinalta') $('c_alta').checked = false;
-    if (o === 'sintecho') { $('c_techo').checked = false; $('c_losa').checked = false; }
+    if (o === 'sintecho') { $('c_techo').checked = false; }
     if (o === 'sinveg') $('c_veg').checked = false;
     if (o.startsWith('hora')) { $('hour').value = +o.slice(4); setSun(+o.slice(4), true); }
     if (o === 'sintex') $('c_tex').checked = false;

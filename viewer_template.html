@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ · maqueta 3D</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#cfe3f2;font:13px system-ui,sans-serif;color:#222}
+  canvas{display:block;touch-action:none}
+  #ui{position:fixed;top:10px;left:10px;background:rgba(255,255,255,.88);backdrop-filter:blur(6px);
+      border-radius:10px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.18);max-width:210px;user-select:none}
+  #ui h1{font-size:13px;margin:0 0 6px;font-weight:650}
+  #ui .row{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+  #ui button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:4px 8px;cursor:pointer;font:inherit}
+  #ui button:hover{background:#eef4fb} #ui button.on{background:#2b6cb0;color:#fff;border-color:#2b6cb0}
+  #ui label{display:block;margin:2px 0;cursor:pointer}
+  #ui hr{border:0;border-top:1px solid #ddd;margin:8px 0}
+  #ui input[type=range]{width:100%}
+  #plan{position:fixed;inset:0;background:rgba(20,24,30,.78);display:none;z-index:10}
+  #plan.on{display:block}
+  #planbox{position:absolute;inset:3vh 3vw;background:#fbfaf6;border-radius:12px;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,.5);cursor:grab}
+  #planbox svg{position:absolute;left:0;top:0;transform-origin:0 0;user-select:none}
+  #planx{position:absolute;top:10px;right:14px;z-index:11;border:0;background:#222;color:#fff;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+  #planh{position:absolute;bottom:10px;left:14px;z-index:11;background:rgba(255,255,255,.85);border-radius:6px;padding:4px 8px;font-size:12px}
+  #help{position:fixed;bottom:10px;left:10px;background:rgba(255,255,255,.8);border-radius:8px;padding:6px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<div id="ui">
+  <h1>__TITLE__</h1>
+  <div class="row" id="views"></div>
+  <div class="row"><button id="walk">🚶 Caminar</button><button id="shot">📷 Captura</button></div>
+  <div class="row"><button id="planbtn">🗺 Ver plano</button></div>
+  <hr>
+  <label><input type="checkbox" id="c_alta" checked> Planta alta</label>
+  <label><input type="checkbox" id="c_losa" checked> Losa entre pisos</label>
+  <label><input type="checkbox" id="c_techo" checked> Techos</label>
+  <label><input type="checkbox" id="c_veg" checked> Vegetación</label>
+  <label><input type="checkbox" id="c_mob" checked> Mobiliario y autos</label>
+  <hr>
+  <label><input type="checkbox" id="c_tex" checked> Texturas</label>
+  <label><input type="checkbox" id="c_ao" checked> Oclusión ambiental</label>
+  <label><input type="checkbox" id="c_sh" checked> Sombras</label>
+  Hora del sol: <b id="hl">16:00</b>
+  <input type="range" id="hour" min="6.5" max="19.5" step="0.25" value="16">
+</div>
+<div id="plan"><button id="planx">✕ Cerrar</button><div id="planbox"></div><div id="planh">Rueda: zoom · Arrastrar: mover · Doble clic: ajustar · Esc: cerrar</div></div>
+<div id="help"></div>
+<script>__THREE__</script>
+<script>
+const DATA = __DATA__;
+THREE.ColorManagement.enabled = true;
+const scene = new THREE.Scene();
+const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 700);
+camera.rotation.order = 'YXZ';
+
+// ───────── texturas procedurales (canvas 256², en escala de grises: el color lo pone el material)
+function rng(seed) { let a = seed; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(20260);
+function canvasTex(draw) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); draw(g, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+  return t;
+}
+function noise(g, s, base, amp) {
+  const d = g.createImageData(s, s);
+  for (let i = 0; i < s * s; i++) { const v = base + (R() - .5) * amp; d.data[i*4] = d.data[i*4+1] = d.data[i*4+2] = v; d.data[i*4+3] = 255; }
+  g.putImageData(d, 0, 0);
+}
+function blobs(g, s, n, rmin, rmax, alpha, shade) {   // manchas que "envuelven" los bordes (tileable)
+  for (let k = 0; k < n; k++) {
+    const x = R() * s, y = R() * s, r = rmin + R() * (rmax - rmin), v = shade < 0 ? (R() < .5 ? 0 : 255) : shade;
+    for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) {
+      const gr = g.createRadialGradient(x+ox, y+oy, 0, x+ox, y+oy, r);
+      gr.addColorStop(0, `rgba(${v},${v},${v},${alpha})`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
+      g.fillStyle = gr; g.fillRect(x+ox-r, y+oy-r, 2*r, 2*r);
+    }
+  }
+}
+const KINDS = {
+  plaster: () => canvasTex((g, s) => { noise(g, s, 246, 6); blobs(g, s, 40, 20, 60, .018, -1); }),
+  concrete: () => canvasTex((g, s) => { noise(g, s, 220, 16); blobs(g, s, 40, 10, 50, .035, 120); blobs(g, s, 20, 20, 60, .03, 255); }),
+  slab: () => canvasTex((g, s) => { noise(g, s, 218, 22); blobs(g, s, 25, 10, 50, .07, 120);
+    g.fillStyle = 'rgba(70,70,70,.55)'; g.fillRect(0, 0, s, 3); g.fillRect(0, 0, 3, s); }),
+  asphalt: () => canvasTex((g, s) => { noise(g, s, 150, 50); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(255,255,255,${R() * .25})`; g.fillRect(R() * s, R() * s, 2, 2); } }),
+  grass: () => canvasTex((g, s) => { noise(g, s, 215, 36); blobs(g, s, 50, 16, 50, .06, 120); blobs(g, s, 40, 12, 40, .06, 255);
+    for (let i = 0; i < 2200; i++) { const x = R() * s, y = R() * s, l = 3 + R() * 6; g.strokeStyle = `rgba(${R() < .5 ? 40 : 255},${R() < .5 ? 40 : 255},40,${.06 + R() * .1})`;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (R() - .5) * 3, y - l); g.stroke(); } }),
+  leaf: () => canvasTex((g, s) => { noise(g, s, 190, 70); blobs(g, s, 90, 8, 30, .22, 90); blobs(g, s, 60, 8, 30, .18, 255); }),
+  wood: () => canvasTex((g, s) => {
+    const n = 8, w = s / n;
+    for (let p = 0; p < n; p++) {
+      const sh = 200 + R() * 50; g.fillStyle = `rgb(${sh},${sh},${sh})`; g.fillRect(p * w, 0, w, s);
+      for (let k = 0; k < 14; k++) { g.strokeStyle = `rgba(0,0,0,${.04 + R() * .09})`; g.lineWidth = .6 + R() * 1.2;
+        const x = p * w + 2 + R() * (w - 4); g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + (R() - .5) * 5, s * .3, x + (R() - .5) * 5, s * .7, x + (R() - .5) * 3, s); g.stroke(); }
+      const cut = R() * s; g.fillStyle = 'rgba(30,20,10,.55)'; g.fillRect(p * w, cut, w, 1.5);
+      g.fillStyle = 'rgba(30,20,10,.65)'; g.fillRect(p * w, 0, 1.5, s);
+    } }),
+  tile: () => canvasTex((g, s) => { for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const v = 232 + R() * 23;
+    g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i * 128, j * 128, 128, 128); }
+    blobs(g, s, 25, 20, 60, .05, 255); g.fillStyle = 'rgba(95,95,95,.75)'; for (let k = 0; k < 2; k++) { g.fillRect(k * 128 - 1, 0, 3, s); g.fillRect(0, k * 128 - 1, s, 3); } }),
+  tile4: () => canvasTex((g, s) => { for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const v = 228 + R() * 27;
+    g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i * 64, j * 64, 64, 64); }
+    g.fillStyle = 'rgba(100,100,100,.7)'; for (let k = 0; k < 4; k++) { g.fillRect(k * 64 - 1, 0, 2, s); g.fillRect(0, k * 64 - 1, s, 2); } }),
+  water: () => canvasTex((g, s) => { const d = g.createImageData(s, s), T = 2 * Math.PI / s;
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const a = Math.sin(T * (3 * x + 2 * y)), b = Math.sin(T * (5 * y - 2 * x) + 1), c = Math.sin(T * (x + 4 * y) + 2);
+      let v = .76 + .07 * (a + b) + .13 * Math.pow(Math.abs(c), 10) + .10 * Math.pow(Math.abs(a * b), 4); v = Math.min(1, v) * 255;
+      const i = (y * s + x) * 4; d.data[i] = d.data[i+1] = d.data[i+2] = v; d.data[i+3] = 255; }
+    g.putImageData(d, 0, 0); }),
+};
+const baseTex = {}, texCache = {};
+function getTex(kind, size) {
+  const key = kind + '@' + size; if (texCache[key]) return texCache[key];
+  baseTex[kind] = baseTex[kind] || KINDS[kind]();
+  const t = baseTex[kind].clone(); t.needsUpdate = true; t.repeat.set(1 / size, 1 / size);
+  return texCache[key] = t;
+}
+
+// ───────── materiales
+const mats = {};
+for (const [k, m] of Object.entries(DATA.mats)) {
+  const p = {color: m.color, roughness: .85, metalness: 0, transparent: m.opacity < 1, opacity: m.opacity,
+             side: THREE.DoubleSide, envMapIntensity: .38, vertexColors: m.ao};
+  if (m.tex) p.map = getTex(m.tex, m.size);
+  mats[k] = new THREE.MeshStandardMaterial(p);
+  mats[k].userData = {tex: p.map || null, ao: m.ao};
+}
+const rough = {agua: .08, vidrio: .05, porcelanato: .35, ceramica_bano: .3, ceramica_cocina: .35, azulejo: .3,
+               piso_madera: .6, escalon: .8, auto: .35, auto_cabina: .1, sanitario: .25, metal: .3, interior: .15, encimera: .35, gabinete: .5, colchon: .9};
+for (const [k, v] of Object.entries(rough)) if (mats[k]) mats[k].roughness = v;
+if (mats.agua) { mats.agua.metalness = .1; }
+const waterTex = mats.agua && mats.agua.map;
+
+// ───────── geometría
+const meshes = [];
+function addUV(geo) {          // UV "en metros" según la cara dominante (para que las texturas no se estiren)
+  const p = geo.attributes.position.array, n = geo.attributes.normal.array, uv = new Float32Array(p.length / 3 * 2);
+  for (let v = 0; v < p.length / 3; v++) {
+    const nx = Math.abs(n[v*3]), ny = Math.abs(n[v*3+1]), nz = Math.abs(n[v*3+2]);
+    const x = p[v*3], y = p[v*3+1], z = p[v*3+2];
+    let u, w;
+    if (ny >= nx && ny >= nz) { u = x; w = z; } else if (nx >= nz) { u = z; w = y; } else { u = x; w = y; }
+    uv[v*2] = u; uv[v*2+1] = w;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+for (const g of DATA.groups) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+  geo.computeVertexNormals(); addUV(geo);
+  const mat = mats[g.mat];
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = !mat.transparent; m.receiveShadow = true;
+  m.userData = {sec: g.sec, tag: g.tag, mat: g.mat};
+  scene.add(m); meshes.push(m);
+}
+
+// ───────── oclusión ambiental horneada (grilla de vóxeles; solo en pisos, que están teselados)
+const [px0, pz0, px1, pz1] = DATA.parcela;
+const cx = (px0 + px1) / 2, cz = (pz0 + pz1) / 2;
+(function bakeAO() {
+  const CS = 0.2, M = 3, FH = DATA.floorH;
+  const vx0 = px0 - M, vz0 = pz0 - M;
+  const NX = Math.ceil((px1 - px0 + 2 * M) / CS), NZ = Math.ceil((pz1 - pz0 + 2 * M) / CS), NY = Math.ceil(7.5 / CS);
+  const gA = new Uint8Array(NX * NY * NZ), gB = new Uint8Array(NX * NY * NZ);   // A: todo · B: sin losa ni techo
+  const mark = (x, y, z, onlyA) => {
+    const ix = Math.floor((x - vx0) / CS), iy = Math.floor(y / CS), iz = Math.floor((z - vz0) / CS);
+    if (ix < 0 || iz < 0 || iy < 0 || ix >= NX || iz >= NZ || iy >= NY) return;
+    const id = (iy * NZ + iz) * NX + ix; gA[id] = 1; if (!onlyA) gB[id] = 1;
+  };
+  for (const m of meshes) {
+    const mat = m.material; if (mat.transparent || m.userData.mat === 'terreno' || m.userData.mat === 'calle' || m.userData.mat === 'acera') continue;
+    const onlyA = m.userData.sec === 'techo' || m.userData.sec === 'losa';
+    const P = m.geometry.attributes.position.array;
+    for (let t = 0; t < P.length; t += 9) {
+      const ax = P[t], ay = P[t+1], az = P[t+2], bx = P[t+3], by = P[t+4], bz = P[t+5], cx_ = P[t+6], cy = P[t+7], cz_ = P[t+8];
+      const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx_ - ax, vy = cy - ay, vz = cz_ - az;
+      const la = Math.hypot(ux, uy, uz), lc = Math.hypot(vx, vy, vz);
+      if (la > 45 || lc > 45) continue;
+      const nyc = uz * vx - ux * vz, nl = Math.hypot(uy * vz - uz * vy, nyc, ux * vy - uy * vx) || 1;
+      if (Math.abs(nyc) / nl > .99) { const rel = ((ay % FH) + FH) % FH; if (rel < .13 || rel > FH - .02) continue; }   // pisos: no se ocluyen a sí mismos
+      const nu = Math.max(1, Math.ceil(la / .12)), nv = Math.max(1, Math.ceil(lc / .12));
+      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+        const u = i / nu, v = j / nv; if (u + v > 1.0001) continue;
+        mark(ax + u * ux + v * vx, ay + u * uy + v * vy, az + u * uz + v * vz, onlyA);
+      }
+    }
+  }
+  const DIRS = [], N = 16;
+  for (let k = 0; k < N; k++) { const u = .05 + .85 * (k + .5) / N, r = Math.sqrt(u), ph = k * 2.39996; DIRS.push([r * Math.cos(ph), Math.sqrt(1 - u), r * Math.sin(ph)]); }
+  const STEPS = [.25, .6, 1.2, 2.2], WT = [1, .8, .55, .3];
+  const occl = (grid, x, y, z) => {
+    let occ = 0;
+    for (const d of DIRS) for (let s = 0; s < STEPS.length; s++) {
+      const ix = Math.floor((x + d[0] * STEPS[s] - vx0) / CS), iy = Math.floor((y + d[1] * STEPS[s]) / CS), iz = Math.floor((z + d[2] * STEPS[s] - vz0) / CS);
+      if (ix < 0 || iz < 0 || iy < 0 || ix >= NX || iz >= NZ || iy >= NY) continue;
+      if (grid[(iy * NZ + iz) * NX + ix]) { occ += WT[s]; break; }
+    }
+    return Math.max(.3, 1 - .75 * occ / N);
+  };
+  for (const m of meshes) {
+    if (!m.material.userData.ao) continue;
+    const P = m.geometry.attributes.position.array, n = P.length / 3;
+    const A = new Float32Array(n * 3), B = new Float32Array(n * 3);
+    for (let v = 0; v < n; v++) {
+      const x = P[v*3], y = P[v*3+1] + .04, z = P[v*3+2];
+      const a = occl(gA, x, y, z), b = occl(gB, x, y, z);
+      A[v*3] = A[v*3+1] = A[v*3+2] = a; B[v*3] = B[v*3+1] = B[v*3+2] = b;
+    }
+    m.geometry.setAttribute('color', new THREE.BufferAttribute(A, 3));
+    m.userData.aoA = A; m.userData.aoB = B;
+  }
+})();
+
+// ───────── cielo, luz y sol
+const skyUni = {top: {value: new THREE.Color()}, hor: {value: new THREE.Color()}, bot: {value: new THREE.Color()}};
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUni,
+  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 hor; uniform vec3 bot;\nvoid main(){ float h = vP.y; ' +
+    'vec3 c = h > 0.0 ? mix(hor, top, pow(h, 0.38)) : mix(hor, bot, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0);\n#include <encodings_fragment>\n}',
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 24, 16), skyMat);
+sky.renderOrder = -1000; sky.frustumCulled = false; scene.add(sky);
+const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(new THREE.SphereGeometry(100, 24, 16), skyMat));
+const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
+function updateEnv() { try { if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, 0.03); scene.environment = envRT.texture; } catch (e) { console.warn('PMREM', e); scene.environment = null; } }
+
+const hemi = new THREE.HemisphereLight(0xfff6ea, 0x8a8a70, .15); scene.add(hemi);
+const amb = new THREE.AmbientLight(0xffffff, .22); scene.add(amb);   // piso de luz: nunca queda negro aunque falle el entorno o la sombra
+const sun = new THREE.DirectionalLight(0xfff1d6, 1.0);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+const rad = Math.hypot(px1 - px0, pz1 - pz0) / 2 + 6, sc = sun.shadow.camera;
+sc.left = -rad; sc.right = rad; sc.top = rad; sc.bottom = -rad; sc.near = 1; sc.far = 400;
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03; sun.shadow.radius = 3;
+sun.target.position.set(cx, 0, cz); scene.add(sun, sun.target);
+scene.fog = new THREE.Fog(0xcfe3f2, 140, 420);
+const lerpC = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
+let envPending = false;
+function setSun(h, now) {
+  document.getElementById('hl').textContent = Math.floor(h) + ':' + String(Math.round((h % 1) * 60)).padStart(2, '0');
+  const t = Math.min(1, Math.max(0, (h - 6.5) / 13));
+  const az = Math.PI * (0.03 + 0.94 * t), el = Math.max(.07, Math.sin(Math.PI * t) * 1.05);
+  sun.position.set(cx - Math.cos(az) * 100 * Math.cos(el), 100 * Math.sin(el) + 4, cz - Math.sin(az) * 70 * Math.cos(el));
+  const k = Math.min(1, Math.max(0, (el - .08) / .5));                 // 0 amanecer/atardecer → 1 pleno día
+  sun.color.copy(lerpC(0xff8a3d, 0xfff3dc, k)); sun.intensity = .35 + .75 * k;
+  skyUni.top.value.copy(lerpC(0x34496f, 0x3f86d6, k));
+  skyUni.hor.value.copy(lerpC(0xf2a874, 0xbcd9f0, k));
+  skyUni.bot.value.copy(lerpC(0x5a5a55, 0x9a9a8c, k));
+  scene.fog.color.copy(skyUni.hor.value);
+  renderer.toneMappingExposure = .9 + .15 * k;
+  if (now) updateEnv(); else if (!envPending) { envPending = true; requestAnimationFrame(() => { envPending = false; updateEnv(); }); }
+}
+document.getElementById('hour').oninput = e => setSun(+e.target.value);
+setSun(16, true);
+
+// ───────── capas / calidad
+const $ = id => document.getElementById(id);
+function applyVis() {
+  const alta = $('c_alta').checked, roofOn = alta && $('c_techo').checked && $('c_losa').checked;
+  for (const m of meshes) {
+    const {sec, tag} = m.userData; let v = true;
+    if (sec === 'alta' && !alta) v = false;
+    if (sec === 'losa' && !$('c_losa').checked) v = false;
+    if (sec === 'techo' && !($('c_techo').checked && alta)) v = false;
+    if (tag === 'veg' && !$('c_veg').checked) v = false;
+    if (tag === 'mob' && !$('c_mob').checked) v = false;
+    m.visible = v;
+    if (m.userData.aoA) { const col = m.geometry.attributes.color; col.array.set(roofOn ? m.userData.aoA : m.userData.aoB); col.needsUpdate = true; }
+  }
+}
+function applyQuality() {
+  const tex = $('c_tex').checked, ao = $('c_ao').checked, sh = $('c_sh').checked;
+  for (const m of Object.values(mats)) {
+    m.map = tex ? m.userData.tex : null; m.vertexColors = ao && m.userData.ao; m.needsUpdate = true;
+  }
+  sun.castShadow = sh; renderer.shadowMap.enabled = sh;
+  for (const m of Object.values(mats)) m.needsUpdate = true;
+}
+for (const id of ['c_alta', 'c_losa', 'c_techo', 'c_veg', 'c_mob']) $(id).onchange = applyVis;
+for (const id of ['c_tex', 'c_ao', 'c_sh']) $(id).onchange = applyQuality;
+if (!DATA.hasAlta) for (const id of ['c_alta', 'c_losa', 'c_techo']) $(id).parentElement.style.display = 'none';
+
+// ───────── plano del DXF (ventana emergente con zoom y arrastre)
+(function () {
+  const pl = document.getElementById('plan'), box = document.getElementById('planbox');
+  if (!DATA.plano) { document.getElementById('planbtn').style.display = 'none'; return; }
+  box.innerHTML = DATA.plano; const svg = box.firstElementChild;
+  let k = 1, tx = 0, ty = 0, W = 1, H = 1;
+  const apply = () => { svg.style.transform = `translate(${tx}px,${ty}px) scale(${k})`; };
+  function fit() { const bw = box.clientWidth, bh = box.clientHeight; const vb = svg.viewBox.baseVal;
+    W = vb.width; H = vb.height; svg.setAttribute('width', bw); svg.setAttribute('height', bw * H / W);
+    k = Math.min(1, bh / (bw * H / W)); tx = (bw - bw * k) / 2; ty = (bh - bw * H / W * k) / 2; apply(); }
+  const open = () => { pl.classList.add('on'); fit(); }, close = () => pl.classList.remove('on');
+  document.getElementById('planbtn').onclick = open; document.getElementById('planx').onclick = close;
+  addEventListener('keydown', e => { if (e.key === 'Escape' && pl.classList.contains('on')) { close(); e.stopPropagation(); } }, true);
+  box.addEventListener('wheel', e => { e.preventDefault(); const r = box.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = Math.exp(-e.deltaY * 0.0015), k2 = Math.min(40, Math.max(0.2, k * f));
+    tx = mx - (mx - tx) * k2 / k; ty = my - (my - ty) * k2 / k; k = k2; apply(); }, {passive: false});
+  let drag = null;
+  box.addEventListener('pointerdown', e => { drag = [e.clientX - tx, e.clientY - ty]; box.setPointerCapture(e.pointerId); box.style.cursor = 'grabbing'; });
+  box.addEventListener('pointermove', e => { if (drag) { tx = e.clientX - drag[0]; ty = e.clientY - drag[1]; apply(); } });
+  box.addEventListener('pointerup', () => { drag = null; box.style.cursor = 'grab'; });
+  box.addEventListener('dblclick', fit);
+  if (location.hash.includes('plano')) open();
+})();
+
+// ───────── cámara
+const orbit = {tx: cx, ty: 0, tz: cz, th: 0, ph: 1, d: 60};
+let walking = false;
+const walk = {x: cx, z: cz, yaw: 0, pitch: 0, elev: 0};
+function applyCam() {
+  if (walking) { camera.position.set(walk.x, 1.65 + walk.elev, walk.z); camera.rotation.set(walk.pitch, walk.yaw, 0); }
+  else {
+    camera.position.set(orbit.tx + orbit.d * Math.sin(orbit.ph) * Math.sin(orbit.th), orbit.ty + orbit.d * Math.cos(orbit.ph),
+                        orbit.tz + orbit.d * Math.sin(orbit.ph) * Math.cos(orbit.th));
+    camera.lookAt(orbit.tx, orbit.ty, orbit.tz);
+  }
+  sky.position.copy(camera.position);
+}
+const W = px1 - px0, D = pz1 - pz0, RR = Math.max(W, D);
+const VIEWS = {
+  'Aérea': () => Object.assign(orbit, {tx: cx, ty: 0, tz: cz, th: -0.6, ph: 1.0, d: RR * 1.5}),
+  'Cenital': () => Object.assign(orbit, {tx: cx, ty: 0, tz: cz, th: 0, ph: 0.001, d: RR * 1.45}),
+  'Calle': () => Object.assign(orbit, {tx: cx, ty: 1.5, tz: cz, th: Math.PI, ph: 1.25, d: RR * 1.1}),
+  'Fondo': () => Object.assign(orbit, {tx: cx, ty: 1.5, tz: cz, th: 0, ph: 1.15, d: RR * 1.1}),
+};
+for (const [name, fn] of Object.entries(VIEWS)) {
+  const b = document.createElement('button'); b.textContent = name;
+  b.onclick = () => { setWalk(false); fn(); applyCam(); }; $('views').appendChild(b);
+}
+VIEWS['Aérea'](); applyCam();
+function setWalk(on) {
+  walking = on; $('walk').classList.toggle('on', on);
+  if (on) { const e = DATA.entrada || [cx, pz0]; walk.x = e[0]; walk.z = e[1] + (e[1] < cz ? 1.2 : -1.2);
+            walk.yaw = e[1] < cz ? Math.PI : 0; walk.pitch = 0; walk.elev = 0; }
+  help(); applyCam();
+}
+$('walk').onclick = () => setWalk(!walking);
+$('shot').onclick = () => { renderer.render(scene, camera); const a = document.createElement('a'); a.download = DATA.title + '.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); };
+function help() {
+  $('help').innerHTML = walking
+    ? 'Arrastra: mirar · <b>W A S D</b> / flechas: mover · Shift: correr · Q/E: bajar/subir · Esc: salir'
+    : 'Arrastra: girar · Clic derecho o Shift+arrastrar: desplazar · Rueda: zoom';
+}
+help();
+
+let drag = null; const keys = {}; const cv = renderer.domElement;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerup', () => drag = null);
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (walking) { walk.yaw -= dx * 0.004; walk.pitch = Math.max(-1.4, Math.min(1.4, walk.pitch - dy * 0.004)); }
+  else if (drag.pan) {
+    const k = orbit.d * 0.0016, rx = Math.cos(orbit.th), rz = -Math.sin(orbit.th), fx = -Math.sin(orbit.th), fz = -Math.cos(orbit.th);
+    orbit.tx += (-dx * rx + dy * fx) * k; orbit.tz += (-dx * rz + dy * fz) * k;
+  } else { orbit.th -= dx * 0.006; orbit.ph = Math.max(0.001, Math.min(1.5, orbit.ph - dy * 0.005)); }
+  applyCam();
+});
+cv.addEventListener('wheel', e => { e.preventDefault(); if (walking) return;
+  orbit.d = Math.max(3, Math.min(250, orbit.d * Math.exp(e.deltaY * 0.001))); applyCam(); }, {passive: false});
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key === 'Escape') setWalk(false); });
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  if (walking) {
+    const sp = (keys.shift ? 6 : 2.6) * dt;
+    const f = (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0);
+    const s = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0);
+    walk.x += (-Math.sin(walk.yaw) * f + Math.cos(walk.yaw) * s) * sp;
+    walk.z += (-Math.cos(walk.yaw) * f - Math.sin(walk.yaw) * s) * sp;
+    walk.elev += ((keys.e ? 1 : 0) - (keys.q ? 1 : 0)) * 2 * dt;
+    walk.elev = Math.max(-1.4, Math.min(DATA.floorH * 3, walk.elev));
+    applyCam();
+  }
+  if (waterTex) { waterTex.offset.x += dt * 0.012; waterTex.offset.y += dt * 0.007; }
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+{
+  const hs = decodeURIComponent(location.hash.slice(1)).split(','); const h = hs[0];
+  if (VIEWS[h]) { VIEWS[h](); applyCam(); } if (h === 'Caminar') setWalk(true);
+  for (const o of hs.slice(1)) {
+    if (o === 'sinalta') $('c_alta').checked = false;
+    if (o === 'sintecho') { $('c_techo').checked = false; $('c_losa').checked = false; }
+    if (o === 'sinveg') $('c_veg').checked = false;
+    if (o.startsWith('hora')) { $('hour').value = +o.slice(4); setSun(+o.slice(4), true); }
+    if (o === 'sintex') $('c_tex').checked = false;
+    if (o === 'sinao') $('c_ao').checked = false;
+    if (o.startsWith('cam=')) { const [x, y, z, yaw, pitch] = o.slice(4).split('_').map(Number); setWalk(true); Object.assign(walk, {x, z, yaw, pitch, elev: y - 1.65}); applyCam(); }
+  }
+  applyVis(); applyQuality();
+}
+requestAnimationFrame(loop);
+window.__ready = true;
+</script>
+</body>
+</html>
